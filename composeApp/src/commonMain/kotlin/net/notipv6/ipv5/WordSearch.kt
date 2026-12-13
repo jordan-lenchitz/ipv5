@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -341,7 +340,6 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                         char.toString(),
                                         style = TextStyle(
                                             textAlign = TextAlign.Center,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             lineHeightStyle = LineHeightStyle(
                                                 alignment = LineHeightStyle.Alignment.Center,
                                                 trim = LineHeightStyle.Trim.Both
