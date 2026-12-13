@@ -314,7 +314,7 @@ fun TelemetryPanel() {
         }
     }
 
-    ChaoticPanel(title = "definitely-not-telemetry") {
+    ChaoticPanel(title = "telemetry") {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -328,7 +328,7 @@ fun TelemetryPanel() {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "100% on-device. zero permissions. never leaves your phone.",
+                "never leaves your device. no permissions needed either, google just lets app developers know all of these for free.",
                 style = MaterialTheme.typography.caption
             )
             Spacer(Modifier.height(12.dp))
