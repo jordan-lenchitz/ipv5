@@ -169,7 +169,7 @@ fun GrafanaPanel() {
             }
             
             Spacer(Modifier.height(16.dp))
-            Text("metric: router temperature — $tempLabel".lowercase())
+            Text("metric: router temperature: $tempLabel".lowercase())
             Box(modifier = Modifier.fillMaxWidth().height(100.dp).background(color = Color.Black)) {
                 Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("🔥", fontSize = 40.sp)

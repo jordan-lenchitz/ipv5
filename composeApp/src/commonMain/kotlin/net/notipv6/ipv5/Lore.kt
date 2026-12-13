@@ -5,7 +5,7 @@ object IPv5Lore {
         [LOG_START: 0.0001ms post-Big-Bang]
         
         Section 0: The Primordial Bit
-        Before there was silicon, there was the 'Maybe-Bit'. Unlike the binary 1 or 0, the Maybe-Bit was a quantum fluctuation that existed only in the minds of early vacuum tube enthusiasts. This bit is the true grandfather of the IPv5 protocol.
+        Before there was silicon, there was the 'Maybe-Bit', a quantum fluctuation that existed only in the minds of early vacuum tube enthusiasts. This bit is the true grandfather of the IPv5 protocol.
         
         Section 1: The MGH Laboratory of Computer Science (1964-1966)
         In the basement of the Massachusetts General Hospital, Dr. G. Octo Barnett was tired of filing cards. He decided that if a human couldn't remember a patient's middle name, a computer shouldn't have to either. This led to the development of 'Sparse Storage'.
@@ -22,13 +22,13 @@ object IPv5Lore {
         Example of a standard 1966 traversal:
         S ^PATIENT(123,"BIO","BLOOD_TYPE")="O-POSITIVE-BUT-VIBRATING"
         
-        If you look closely at the subscripts, you'll see they aren't just strings. They are vibrational frequencies encoded in ASCII. If you typed the wrong subscript, the disk head would physically attempt to exit the chassis to find the data in the room next door.
+        If you look closely at the subscripts, they are vibrational frequencies encoded in ASCII. If you typed the wrong subscript, the disk head would physically attempt to exit the chassis to find the data in the room next door.
         
         Section 3: The MIIS Splinter (1969)
         Neil Pappalardo realized that MUMPS was becoming too 'friendly'. He wanted a system that was so fast it finished executing before the user pressed the 'Enter' key. This required bypassing the CPU's safety interrupts.
         
         MIIS (Meditech Interpretive Information System) Architectural Quirk:
-        The 'Delete' key (ASCII 127) was chosen as the boolean TRUE. This meant that every time a logical condition was met, the system felt a deep, existential urge to remove itself from existence. This is why MIIS systems are so stable—they are too afraid to fail, lest they be deleted.
+        The 'Delete' key (ASCII 127) was chosen as the boolean TRUE. This meant that every time a logical condition was met, the system felt a deep, existential urge to remove itself from existence. This is why MIIS systems are so stable: they are too afraid to fail, lest they be deleted.
         
         Section 4: The MIIS-Net Protocol (1974)
         Before Ethernet, there was MIIS-Net. It used twisted-pair copper wires salvaged from old telephone booths. 
