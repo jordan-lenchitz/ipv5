@@ -27,13 +27,20 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.*
 
@@ -74,7 +81,7 @@ sealed class Screen {
     }
     object More : Screen() {
         override val route = "more"
-        override val label = "more (36)"
+        override val label = "tools"
         override val icon: @Composable () -> Unit = { Icon(Icons.AutoMirrored.Filled.List, null) }
     }
     object About : Screen() {
@@ -252,6 +259,11 @@ sealed class Screen {
         override val label = "sudoku"
         override val icon: @Composable () -> Unit = { Icon(Icons.Default.Check, null) }
     }
+    object PacketSweeper : Screen() {
+        override val route = "packetsweeper"
+        override val label = "packet sweeper"
+        override val icon: @Composable () -> Unit = { Icon(Icons.Default.Warning, null) }
+    }
 }
 
 
@@ -265,20 +277,22 @@ fun App() {
 
     var isRightDrawerOpen by remember { mutableStateOf(false) }
     var selectedFeature by remember { mutableStateOf<InteractiveFeature?>(null) }
+    var toolSearchQuery by remember { mutableStateOf("") }
     var shuffledEsotericFeatures by remember { mutableStateOf(MoreFeaturesInteractive.list.shuffled()) }
 
     fun shuffleEsotericFeatures(keepFeature: InteractiveFeature? = null) {
+        val allTools = MoreFeaturesInteractive.list
         val currentList = shuffledEsotericFeatures
         if (keepFeature == null) {
-            shuffledEsotericFeatures = MoreFeaturesInteractive.list.shuffled()
+            shuffledEsotericFeatures = allTools.shuffled()
         } else {
             val keepIndex = currentList.indexOf(keepFeature)
-            if (keepIndex == -1) {
-                shuffledEsotericFeatures = MoreFeaturesInteractive.list.shuffled()
+            if (keepIndex == -1 || keepIndex >= allTools.size) {
+                shuffledEsotericFeatures = allTools.shuffled()
             } else {
-                val otherFeatures = MoreFeaturesInteractive.list.filter { it != keepFeature }.shuffled().toMutableList()
+                val otherFeatures = allTools.filter { it != keepFeature }.shuffled().toMutableList()
                 val newList = mutableListOf<InteractiveFeature>()
-                for (i in 0 until 36) {
+                for (i in allTools.indices) {
                     if (i == keepIndex) {
                         newList.add(keepFeature)
                     } else {
@@ -320,7 +334,7 @@ fun App() {
     val drawerScreens = remember {
         mutableStateOf(
             listOf(
-                Screen.WordSearch, Screen.Sudoku, Screen.About, Screen.Dev,
+                Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper, Screen.About, Screen.Dev,
                 Screen.Settings, Screen.Admin, Screen.DevOps, Screen.FinOps, Screen.Splunk,
                 Screen.Grafana, Screen.Ansible, Screen.B2BSaaS, Screen.Chaos, Screen.Pizza,
                 Screen.HR, Screen.Lawyer, Screen.Marketing, Screen.Coffee,
@@ -333,8 +347,12 @@ fun App() {
         )
     }
 
+    var drawerFonts by remember {
+        mutableStateOf(drawerScreens.value.associate { it.route to GlobalAppState.getRandomFont() })
+    }
+
     fun randomizeScreens() {
-        val topList = listOf(Screen.WordSearch, Screen.Sudoku, Screen.About, Screen.Dev)
+        val topList = listOf(Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper, Screen.About, Screen.Dev)
         val bottom2 = listOf(Screen.Void, Screen.QuantumCat)
         val others = listOf(
             Screen.Settings, Screen.Admin, Screen.DevOps, Screen.FinOps, Screen.Splunk,
@@ -345,7 +363,9 @@ fun App() {
             Screen.Doc, Screen.Feedback, Screen.Sales, Screen.Infra,
             Screen.Database, Screen.ApiDocs, Screen.Telemetry
         ).shuffled()
-        drawerScreens.value = topList + others + bottom2
+        val combined = topList + others + bottom2
+        drawerScreens.value = combined
+        drawerFonts = combined.associate { it.route to GlobalAppState.getRandomFont() }
     }
     
     LaunchedEffect(Unit) {
@@ -356,6 +376,21 @@ fun App() {
     val bgColor = if (isAccessible) Color.White else GlobalAppState.currentBgColor.value
     val navColor = if (isAccessible) Color.LightGray else GlobalAppState.currentNavColor.value
     val textColor = if (isAccessible) Color.Black else GlobalAppState.currentTextColor.value
+    val navTextColor = if (isAccessible) Color.Black else GlobalAppState.currentNavTextColor.value
+
+    // Hardware / gesture back closes sub-drawer -> right drawer -> left drawer
+    PlatformBackHandler(
+        enabled = selectedFeature != null || isRightDrawerOpen || scaffoldState.drawerState.isOpen
+    ) {
+        when {
+            selectedFeature != null -> selectedFeature = null
+            isRightDrawerOpen -> {
+                isRightDrawerOpen = false
+                toolSearchQuery = ""
+            }
+            scaffoldState.drawerState.isOpen -> scope.launch { scaffoldState.drawerState.close() }
+        }
+    }
 
     MaterialTheme(
         colors = MaterialTheme.colors.copy(
@@ -372,10 +407,10 @@ fun App() {
                 topBar = {
                     Surface(color = navColor, elevation = AppBarDefaults.TopAppBarElevation) {
                         TopAppBar(
-                            title = { Text("ipv5 ${if(isIpv7) "chaos" else "manager"}", color = textColor) },
+                            title = { Text("ipv5 ${if(isIpv7) "chaos" else "manager"}", color = navTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             navigationIcon = {
                                 IconButton(onClick = { scope.launch { scaffoldState.drawerState.open() } }) {
-                                    Icon(Icons.Default.Menu, contentDescription = "menu", tint = textColor)
+                                    Icon(Icons.Default.Menu, contentDescription = "menu", tint = navTextColor)
                                 }
                             },
                             actions = {
@@ -386,8 +421,8 @@ fun App() {
                                      randomizeScreens()
                                  }) {
                                      Text(
-                                         if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
-                                         color = textColor
+                                         if (GlobalAppState.accessibilityMode.value) "a11y: on" else "a11y: off",
+                                         color = navTextColor
                                      )
                                  }
                             },
@@ -398,17 +433,18 @@ fun App() {
                     }
                 },
                 drawerContent = {
-                    Column(modifier = Modifier.fillMaxSize().background(color = bgColor)) {
+                    Column(modifier = Modifier.fillMaxSize().background(color = bgColor).statusBarsPadding().navigationBarsPadding()) {
                         Text(
                             "systems and as operations", 
                             modifier = Modifier.padding(16.dp), 
                             style = MaterialTheme.typography.h6,
+                            color = textColor,
                             fontFamily = if(isIpv7) FontFamily.Cursive else FontFamily.Default
                         )
-                        Divider()
+                        Divider(color = textColor.copy(alpha = 0.2f))
                         
                         LazyColumn {
-                            items(drawerScreens.value) { screen ->
+                            items(drawerScreens.value, key = { it.route }) { screen ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -425,9 +461,15 @@ fun App() {
                                         .padding(16.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    screen.icon()
+                                    CompositionLocalProvider(LocalContentColor provides textColor) {
+                                        screen.icon()
+                                    }
                                     Spacer(Modifier.width(32.dp))
-                                    Text(screen.label, fontFamily = if(isAccessible) FontFamily.Default else GlobalAppState.getRandomFont())
+                                    Text(
+                                        screen.label,
+                                        color = textColor,
+                                        fontFamily = if(isAccessible) FontFamily.Default else (drawerFonts[screen.route] ?: FontFamily.Default)
+                                    )
                                 }
                             }
                         }
@@ -437,6 +479,7 @@ fun App() {
                     Surface(color = navColor, elevation = BottomNavigationDefaults.Elevation) {
                         BottomNavigation(
                             backgroundColor = Color.Transparent,
+                            contentColor = navTextColor,
                             elevation = 0.dp,
                             modifier = Modifier.navigationBarsPadding()
                         ) {
@@ -448,8 +491,19 @@ fun App() {
                                 val isSelected = if (screen == Screen.More) isRightDrawerOpen else currentRoute == screen.route
                                 BottomNavigationItem(
                                     icon = screen.icon,
-                                    label = { Text(screen.label, fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default) },
+                                    label = {
+                                        Text(
+                                            screen.label,
+                                            fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default,
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip
+                                        )
+                                    },
                                     selected = isSelected,
+                                    selectedContentColor = navTextColor,
+                                    unselectedContentColor = navTextColor.copy(alpha = 0.65f),
                                     onClick = {
                                         scope.launch {
                                             if (isIpv7) delay(2000)
@@ -526,6 +580,7 @@ fun App() {
                         composable(Screen.QuantumCat.route) { QuantumCatPanel() }
                         composable(Screen.WordSearch.route) { WordSearchPanel() }
                         composable(Screen.Sudoku.route) { SudokuPanel() }
+                        composable(Screen.PacketSweeper.route) { PacketSweeperPanel() }
                     }
                 }
             }
@@ -551,23 +606,59 @@ fun App() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { isRightDrawerOpen = false }) {
+                            IconButton(onClick = {
+                                isRightDrawerOpen = false
+                                toolSearchQuery = ""
+                            }) {
                                 Icon(Icons.Default.Close, contentDescription = "close", tint = textColor)
                             }
-                            Spacer(Modifier.width(16.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                "the esoteric toolset (36)",
-                                style = MaterialTheme.typography.h5,
+                                "esoteric toolset (${MoreFeaturesInteractive.list.size})",
+                                style = MaterialTheme.typography.h6,
                                 color = textColor,
-                                fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default
+                                fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            TextButton(
+                                onClick = {
+                                    selectedFeature = MoreFeaturesInteractive.list.random()
+                                }
+                            ) {
+                                Text("🎲 random", color = textColor, fontWeight = FontWeight.Bold)
+                            }
                         }
+                        OutlinedTextField(
+                            value = toolSearchQuery,
+                            onValueChange = { toolSearchQuery = it },
+                            placeholder = { Text("filter tools...", color = textColor.copy(alpha = 0.6f)) },
+                            singleLine = true,
+                            colors = TextFieldDefaults.outlinedTextFieldColors(
+                                textColor = textColor,
+                                focusedBorderColor = textColor,
+                                unfocusedBorderColor = textColor.copy(alpha = 0.4f),
+                                cursorColor = textColor
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                        Spacer(Modifier.height(4.dp))
                         Divider(color = textColor.copy(alpha = 0.2f))
-                        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                            items(shuffledEsotericFeatures) { feature ->
+                        val filteredFeatures = remember(shuffledEsotericFeatures, toolSearchQuery) {
+                            val q = toolSearchQuery.trim().lowercase()
+                            if (q.isEmpty()) shuffledEsotericFeatures
+                            else shuffledEsotericFeatures.filter {
+                                it.name.contains(q) || it.description.contains(q)
+                            }
+                        }
+                        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            items(filteredFeatures, key = { it.name }) { feature ->
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -582,14 +673,14 @@ fun App() {
                                         Text(
                                             feature.name,
                                             fontWeight = FontWeight.Bold,
-                                            color = textColor,
+                                            color = navTextColor,
                                             fontFamily = if (isIpv7) FontFamily.Monospace else FontFamily.Default
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
                                             feature.description,
                                             style = MaterialTheme.typography.body2,
-                                            color = textColor.copy(alpha = 0.8f),
+                                            color = navTextColor.copy(alpha = 0.85f),
                                             fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default
                                         )
                                     }
@@ -622,13 +713,13 @@ fun App() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(onClick = { selectedFeature = null }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back", tint = textColor)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "back", tint = navTextColor)
                             }
                             Spacer(Modifier.width(16.dp))
                             Text(
                                 selectedFeature?.name ?: "",
                                 style = MaterialTheme.typography.h6,
-                                color = textColor,
+                                color = navTextColor,
                                 fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default
                             )
                         }
@@ -664,16 +755,32 @@ fun DashboardScreen() {
     var selectedSign by remember { mutableStateOf("aries") }
     var astrologicalIp by remember { mutableStateOf("") }
     var quantumState by remember { mutableStateOf("superposition") }
+    var cloudDensity by remember { mutableStateOf(Random.nextInt(0, 100)) }
+    var copiedNotice by remember { mutableStateOf("") }
     var isVerifying by remember { mutableStateOf(false) }
     val verificationLogs = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val navTextColor = if (isAccessible) Color.Black else GlobalAppState.currentNavTextColor.value
 
     LaunchedEffect(Unit) {
-        realIpv4 = fetchIp(false)
-        realIpv6 = fetchIp(true)
+        coroutineScope {
+            val v4Deferred = async { fetchIp(false) }
+            val v6Deferred = async { fetchIp(true) }
+            realIpv4 = v4Deferred.await()
+            realIpv6 = v6Deferred.await()
+        }
         while(true) {
             delay(2000)
             quantumState = listOf("alive", "dead", "both", "missing").random()
+        }
+    }
+
+    LaunchedEffect(copiedNotice) {
+        if (copiedNotice.isNotEmpty()) {
+            delay(1800)
+            copiedNotice = ""
         }
     }
 
@@ -682,7 +789,7 @@ fun DashboardScreen() {
         Spacer(Modifier.height(16.dp))
         
         Text("quantum packet state: $quantumState", color = if(isAccessible) Color.Black else Color.Magenta, fontWeight = FontWeight.Bold, fontFamily = fontFamily)
-        Text("local cloud density: ${Random.nextInt(0, 100)}% (routing impact: high)", style = MaterialTheme.typography.caption, fontFamily = fontFamily)
+        Text("local cloud density: ${cloudDensity}% (routing impact: high)", style = MaterialTheme.typography.caption, fontFamily = fontFamily)
         
         Spacer(Modifier.height(16.dp))
         Text("legacy protocols:", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
@@ -692,23 +799,44 @@ fun DashboardScreen() {
 
         if (isIpv7) {
             Spacer(Modifier.height(8.dp))
-            Text("ipv7 (premium): $ipv7Address", color = if(isAccessible) Color.Black else Color.Yellow, fontFamily = fontFamily, fontWeight = FontWeight.ExtraBold)
+            Text(
+                "ipv7 (premium): $ipv7Address",
+                color = if(isAccessible) Color.Black else Color.Yellow,
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.clickable {
+                    clipboardManager.setText(AnnotatedString(ipv7Address))
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    copiedNotice = "copied ipv7 address!"
+                }
+            )
         }
 
         Spacer(Modifier.height(32.dp))
-        Text("current dynamic ipv5:", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
+        Text("current dynamic ipv5 (tap to copy):", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
         Card(
             elevation = if(isIpv7) 24.dp else 4.dp, 
-            modifier = Modifier.padding(16.dp), 
+            modifier = Modifier
+                .padding(16.dp)
+                .clickable {
+                    val addr = ip.octets.joinToString(".")
+                    clipboardManager.setText(AnnotatedString(addr))
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    copiedNotice = "copied $addr"
+                }, 
             backgroundColor = if(isIpv7) Color.Black else MaterialTheme.colors.surface
         ) {
             Text(
                 ip.octets.joinToString("."),
                 modifier = Modifier.padding(24.dp),
                 style = MaterialTheme.typography.h5,
-                color = if(isIpv7) Color.Yellow else MaterialTheme.colors.primary,
+                color = if(isIpv7) Color.Yellow else navTextColor,
                 fontFamily = fontFamily
             )
+        }
+        if (copiedNotice.isNotEmpty()) {
+            Text(copiedNotice, style = MaterialTheme.typography.caption, color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold, fontFamily = fontFamily)
+            Spacer(Modifier.height(4.dp))
         }
         Text(
             "flux: ${ip.fluxCapacitorState.toString().take(5)}v | qei: ${ip.quantumEntanglementIndex}",
@@ -720,6 +848,7 @@ fun DashboardScreen() {
         Button(
             onClick = { 
                 ip = IPv5Address.random()
+                cloudDensity = Random.nextInt(0, 100)
                 if (isIpv7) ipv7Address = IPv5Address.randomIPv7()
             },
             colors = ButtonDefaults.buttonColors(backgroundColor = if(isIpv7) Color.Red else Color(0xFF6200EE))
@@ -833,6 +962,9 @@ fun SecurityScreen() {
     var culinaryMac by remember { mutableStateOf("") }
     var tinFoilMode by remember { mutableStateOf(false) }
     var bluetoothStatus by remember { mutableStateOf("ready") }
+    var macCopied by remember { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val isIpv7 = GlobalAppState.ipv7Mode.value
     val isAccessible = GlobalAppState.accessibilityMode.value
     val fontFamily = if (isIpv7) FontFamily.Monospace else FontFamily.Default
@@ -872,8 +1004,23 @@ fun SecurityScreen() {
         
         if (entangled.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            Text("entangled ipv5 address:", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
-            Text(entangled, color = if(isAccessible) Color.Black else if(isIpv7) Color.White else Color.Magenta, style = MaterialTheme.typography.h5, fontFamily = fontFamily, modifier = Modifier.background(color = if(isAccessible) Color.Transparent else if(isIpv7) Color.Black else Color.Transparent))
+            Text("entangled ipv5 address (tap to copy):", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
+            Text(
+                entangled,
+                color = if(isAccessible) Color.Black else if(isIpv7) Color.White else Color.Magenta,
+                style = MaterialTheme.typography.h5,
+                fontFamily = fontFamily,
+                modifier = Modifier
+                    .background(color = if(isAccessible) Color.Transparent else if(isIpv7) Color.Black else Color.Transparent)
+                    .clickable {
+                        clipboardManager.setText(AnnotatedString(entangled))
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        macCopied = true
+                    }
+            )
+            if (macCopied) {
+                Text("copied entangled mac!", style = MaterialTheme.typography.caption, color = Color(0xFF4CAF50), fontFamily = fontFamily)
+            }
         }
         
         Spacer(Modifier.height(32.dp))
@@ -906,7 +1053,8 @@ fun SecurityScreen() {
 
 @Composable
 fun PredictorScreen() {
-    var battery by remember { mutableStateOf(42) }
+    var battery by remember { mutableStateOf(getBatteryLevel() ?: 42) }
+    var batterySource by remember { mutableStateOf(if (getBatteryLevel() != null) "live device battery" else "simulated") }
     var port by remember { mutableStateOf(0) }
     var teaReading by remember { mutableStateOf("") }
     var tunnelingPort by remember { mutableStateOf(0) }
@@ -928,14 +1076,37 @@ fun PredictorScreen() {
         Text("dynamic port predictor", style = MaterialTheme.typography.h4, fontFamily = if(isIpv7) FontFamily.Cursive else FontFamily.Default)
         Text("ports determined by energy levels.", style = MaterialTheme.typography.caption, fontFamily = fontFamily)
         Spacer(Modifier.height(16.dp))
-        Text("simulated battery: ${battery}%", fontFamily = fontFamily)
-        Slider(value = battery.toFloat(), onValueChange = { battery = it.toInt() }, valueRange = 0f..100f)
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = { port = IPv5Utilities.predictPort(battery) },
-            colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF6200EE))
-        ) {
-            Text("predict active port", fontFamily = fontFamily, color = Color.White)
+        Text("battery ($batterySource): ${battery}%", fontFamily = fontFamily)
+        Slider(
+            value = battery.toFloat(),
+            onValueChange = {
+                battery = it.toInt()
+                batterySource = "manual override"
+            },
+            valueRange = 0f..100f
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { port = IPv5Utilities.predictPort(battery) },
+                colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF6200EE))
+            ) {
+                Text("predict active port", fontFamily = fontFamily, color = Color.White)
+            }
+            Button(
+                onClick = {
+                    val live = getBatteryLevel()
+                    if (live != null) {
+                        battery = live
+                        batterySource = "live device battery"
+                    } else {
+                        batterySource = "sensor unavailable (simulated)"
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF009688))
+            ) {
+                Text("sync real battery", fontFamily = fontFamily, color = Color.White)
+            }
         }
         if (port != 0) {
             Text("suggested port: $port", style = MaterialTheme.typography.h5, color = if(isAccessible) Color.Black else if(isIpv7) Color.Red else Color(0xFF4CAF50), fontFamily = fontFamily)
@@ -973,11 +1144,12 @@ fun PredictorScreen() {
     }
 }
 
+private data class PingEntry(val display: String, val realMs: Long? = null)
+
 @Composable
 fun PingScreen() {
     var host by remember { mutableStateOf("127.0.0.1") }
-    var results = remember { mutableStateListOf<String>() }
-    var realLatencies = remember { mutableStateListOf<Long?>() }
+    val results = remember { mutableStateListOf<PingEntry>() }
     var pinging by remember { mutableStateOf(false) }
     var paranormalMode by remember { mutableStateOf(false) }
     var pigeonMode by remember { mutableStateOf(false) }
@@ -1004,25 +1176,20 @@ fun PingScreen() {
                 scope.launch {
                     pinging = true
                     results.clear()
-                    realLatencies.clear()
                     val modePrefix = if(paranormalMode) "[ghost] " else if(pigeonMode) "[bird] " else ""
-                    results.add(0, "${modePrefix}pinging $host via boomerang route...")
+                    results.add(0, PingEntry("${modePrefix}pinging $host via boomerang route..."))
                     repeat(4) {
                         val realLatency = pingHost(host)
                         delay(if(isIpv7) 100 else 1000)
                         
                         if (paranormalMode) {
-                            results.add(0, "reply from the beyond: latency=${IPv5Utilities.getParanormalLatency()}")
-                            realLatencies.add(0, realLatency)
+                            results.add(0, PingEntry("reply from the beyond: latency=${IPv5Utilities.getParanormalLatency()}", realLatency))
                         } else if (pigeonMode) {
-                            results.add(0, "pigeon at ${Random.nextInt(10, 50)}km/h. wind resistance: high. reply in ${Random.nextInt(5, 30)}s")
-                            realLatencies.add(0, realLatency)
+                            results.add(0, PingEntry("pigeon at ${Random.nextInt(10, 50)}km/h. wind resistance: high. reply in ${Random.nextInt(5, 30)}s", realLatency))
                         } else if (realLatency != null) {
-                            results.add(0, "reply from $host: bytes=40 time=${realLatency * 10000}ms ttl=1")
-                            realLatencies.add(0, realLatency)
+                            results.add(0, PingEntry("reply from $host: bytes=40 time=${realLatency * 10000}ms ttl=1", realLatency))
                         } else {
-                            results.add(0, "request timed out: the moon is currently blocked by a cloud.")
-                            realLatencies.add(0, null)
+                            results.add(0, PingEntry("request timed out: the moon is currently blocked by a cloud.", null))
                         }
                     }
                     pinging = false
@@ -1036,13 +1203,12 @@ fun PingScreen() {
         
         Spacer(Modifier.height(16.dp))
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(results) { index, res ->
+            items(results) { entry ->
                 Column {
-                    Text(res, style = MaterialTheme.typography.overline, fontFamily = fontFamily, fontSize = if(isIpv7) 14.sp else 10.sp)
-                    val real = realLatencies.getOrNull(index)
-                    if (real != null) {
+                    Text(entry.display, style = MaterialTheme.typography.overline, fontFamily = fontFamily, fontSize = if(isIpv7) 14.sp else 10.sp)
+                    if (entry.realMs != null) {
                         Text(
-                            "actual latency: ${real}ms (highlight to reveal secrets)", 
+                            "actual latency: ${entry.realMs}ms (highlight to reveal secrets)", 
                             color = Color.Transparent, 
                             fontSize = 8.sp,
                             fontFamily = fontFamily
@@ -1166,7 +1332,7 @@ fun AboutScreen() {
             fontFamily = fontFamily
         )
         Spacer(Modifier.height(16.dp))
-        Text("Version: 0.5.7-beta (Bleeding Edge)", fontWeight = FontWeight.Bold, fontFamily = fontFamily)
+        Text("Release: 1.2.0 (Build 9) | Protocol: 0.5.7-beta (Bleeding Edge)", fontWeight = FontWeight.Bold, fontFamily = fontFamily)
         
         Spacer(Modifier.height(32.dp))
         Divider()
@@ -1364,17 +1530,22 @@ fun DevScreen() {
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = { 
-                scope.launch {
-                    repeat(10) {
-                        GlobalAppState.refreshColors()
-                        delay(100)
+                if (!GlobalAppState.accessibilityMode.value) {
+                    scope.launch {
+                        repeat(10) {
+                            GlobalAppState.refreshColors()
+                            delay(100)
+                        }
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFFFF5722))
         ) {
-            Text("Simulate Solar Flare Interference", color = Color.White)
+            Text(
+                if (GlobalAppState.accessibilityMode.value) "Solar Flare Disabled (A11y Mode)" else "Simulate Solar Flare Interference",
+                color = Color.White
+            )
         }        
         Spacer(Modifier.height(32.dp))
         Text("Developer Logs:", style = MaterialTheme.typography.h6)

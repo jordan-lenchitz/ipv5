@@ -17,13 +17,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class SudokuEngine {
     val solved = Array(9) { IntArray(9) }
     val initial = Array(9) { IntArray(9) }
     val user = Array(9) { IntArray(9) }
+    val notes = Array(9) { Array(9) { mutableSetOf<Int>() } }
 
     fun generate(difficulty: String) {
         for (r in 0..8) {
@@ -31,6 +37,7 @@ class SudokuEngine {
                 solved[r][c] = 0
                 initial[r][c] = 0
                 user[r][c] = 0
+                notes[r][c].clear()
             }
         }
 
@@ -59,6 +66,59 @@ class SudokuEngine {
         for (r in 0..8) {
             for (c in 0..8) {
                 user[r][c] = initial[r][c]
+            }
+        }
+    }
+
+    fun isValidCompleteBoard(): Boolean {
+        for (i in 0..8) {
+            var rowMask = 0
+            var colMask = 0
+            for (j in 0..8) {
+                val rv = user[i][j]
+                val cv = user[j][i]
+                if (rv !in 1..9 || cv !in 1..9) return false
+                rowMask = rowMask or (1 shl rv)
+                colMask = colMask or (1 shl cv)
+            }
+            if (rowMask != 0b1111111110 || colMask != 0b1111111110) return false
+        }
+        for (br in 0..2) {
+            for (bc in 0..2) {
+                var boxMask = 0
+                for (r in 0..2) {
+                    for (c in 0..2) {
+                        val v = user[br * 3 + r][bc * 3 + c]
+                        if (v !in 1..9) return false
+                        boxMask = boxMask or (1 shl v)
+                    }
+                }
+                if (boxMask != 0b1111111110) return false
+            }
+        }
+        return true
+    }
+
+    fun countDigit(digit: Int): Int {
+        var count = 0
+        for (r in 0..8) {
+            for (c in 0..8) {
+                if (user[r][c] == digit) count++
+            }
+        }
+        return count
+    }
+
+    fun clearPeerNotes(row: Int, col: Int, num: Int) {
+        for (i in 0..8) {
+            notes[row][i].remove(num)
+            notes[i][col].remove(num)
+        }
+        val sr = (row / 3) * 3
+        val sc = (col / 3) * 3
+        for (r in 0..2) {
+            for (c in 0..2) {
+                notes[sr + r][sc + c].remove(num)
             }
         }
     }
@@ -107,10 +167,18 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
     // Board state trigger
     var gameTrigger by remember { mutableStateOf(0) }
     var gridUpdateTrigger by remember { mutableStateOf(0) }
+    var isGenerating by remember { mutableStateOf(true) }
+    var notesMode by remember { mutableStateOf(false) }
+    var elapsedSeconds by remember(difficulty, gameTrigger) { mutableStateOf(0) }
+    val haptic = LocalHapticFeedback.current
     
-    // Initialize board on first load or difficulty change
+    // Initialize board on background thread on first load or difficulty change
     LaunchedEffect(difficulty, gameTrigger) {
-        engine.generate(difficulty)
+        isGenerating = true
+        withContext(Dispatchers.Default) {
+            engine.generate(difficulty)
+        }
+        isGenerating = false
         gridUpdateTrigger++
     }
 
@@ -118,6 +186,21 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
     var showVictoryDialog by remember { mutableStateOf(false) }
     var verificationMessage by remember(difficulty, gameTrigger) { mutableStateOf("") }
     var highlightedMistakes by remember(difficulty, gameTrigger) { mutableStateOf(setOf<Pair<Int, Int>>()) }
+
+    LaunchedEffect(difficulty, gameTrigger, showVictoryDialog, isGenerating) {
+        if (!showVictoryDialog && !isGenerating) {
+            while (true) {
+                delay(1000)
+                elapsedSeconds++
+            }
+        }
+    }
+
+    fun formatElapsed(sec: Int): String {
+        val m = sec / 60
+        val s = sec % 60
+        return "${m}:${s.toString().padStart(2, '0')}"
+    }
 
     var secretTapSequence by remember { mutableStateOf("") }
 
@@ -139,17 +222,10 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
     val foundColor = Color(0xFF4DB6AC) // Teal accent
     val font = FontFamily.Default
 
-    // Check if user solved it
+    // Check if user solved it using valid Sudoku rules (accepts any valid alternate solution)
     fun checkWinCondition() {
-        var solvedCount = 0
-        for (r in 0..8) {
-            for (c in 0..8) {
-                if (engine.user[r][c] == engine.solved[r][c]) {
-                    solvedCount++
-                }
-            }
-        }
-        if (solvedCount == 81) {
+        if (engine.isValidCompleteBoard()) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             showVictoryDialog = true
         }
     }
@@ -196,7 +272,14 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                 }
             )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "time ${formatElapsed(elapsedSeconds)}${if (notesMode) " | notes on" else ""}",
+            color = textColor.copy(alpha = 0.65f),
+            fontFamily = font,
+            fontSize = 12.sp
+        )
+        Spacer(Modifier.height(10.dp))
 
         // Difficulty Selector Tabs
         Row(
@@ -298,6 +381,19 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                     },
                                     fontFamily = font
                                 )
+                            } else {
+                                val cellNotes = engine.notes[r][c]
+                                if (cellNotes.isNotEmpty()) {
+                                    Text(
+                                        cellNotes.sorted().joinToString(""),
+                                        fontSize = 8.sp,
+                                        lineHeight = 9.sp,
+                                        color = textColor.copy(alpha = 0.55f),
+                                        fontFamily = font,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2
+                                    )
+                                }
                             }
                         }
                     }
@@ -324,25 +420,42 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
         Spacer(Modifier.height(4.dp))
 
         // Large Keypad (1 to 9) and "clear" (eraser) button for high touchscreen usability
+        val digitCounts = remember(gridUpdateTrigger) {
+            (1..9).associateWith { engine.countDigit(it) }
+        }
+        fun handleDigitInput(num: Int) {
+            selectedCell?.let { (sr, sc) ->
+                if (engine.initial[sr][sc] == 0) {
+                    if (notesMode) {
+                        engine.user[sr][sc] = 0
+                        if (engine.notes[sr][sc].contains(num)) {
+                            engine.notes[sr][sc].remove(num)
+                        } else {
+                            engine.notes[sr][sc].add(num)
+                        }
+                    } else {
+                        engine.user[sr][sc] = num
+                        engine.notes[sr][sc].clear()
+                        engine.clearPeerNotes(sr, sc, num)
+                        highlightedMistakes = highlightedMistakes - setOf(sr to sc)
+                        verificationMessage = ""
+                        checkWinCondition()
+                    }
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    gridUpdateTrigger++
+                }
+            }
+        }
+
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 (1..5).forEach { num ->
+                    val completed = (digitCounts[num] ?: 0) >= 9
                     Button(
-                        onClick = {
-                            selectedCell?.let { (sr, sc) ->
-                                if (engine.initial[sr][sc] == 0) {
-                                    engine.user[sr][sc] = num
-                                    // Auto-clear active mistake highlights on input
-                                    highlightedMistakes = highlightedMistakes - setOf(sr to sc)
-                                    verificationMessage = ""
-                                    checkWinCondition()
-                                    gridUpdateTrigger++
-                                }
-                            }
-                        },
+                        onClick = { handleDigitInput(num) },
                         colors = ButtonDefaults.buttonColors(
                             backgroundColor = if (isAccessible) Color(0xFFEEEEEE) else Color(0xFF2E2E2E)
                         ),
@@ -350,7 +463,7 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                     ) {
                         Text(
                             num.toString(),
-                            color = textColor,
+                            color = if (completed) textColor.copy(alpha = 0.25f) else textColor,
                             fontFamily = font,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
@@ -363,18 +476,9 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 (6..9).forEach { num ->
+                    val completed = (digitCounts[num] ?: 0) >= 9
                     Button(
-                        onClick = {
-                            selectedCell?.let { (sr, sc) ->
-                                if (engine.initial[sr][sc] == 0) {
-                                    engine.user[sr][sc] = num
-                                    highlightedMistakes = highlightedMistakes - setOf(sr to sc)
-                                    verificationMessage = ""
-                                    checkWinCondition()
-                                    gridUpdateTrigger++
-                                }
-                            }
-                        },
+                        onClick = { handleDigitInput(num) },
                         colors = ButtonDefaults.buttonColors(
                             backgroundColor = if (isAccessible) Color(0xFFEEEEEE) else Color(0xFF2E2E2E)
                         ),
@@ -382,7 +486,7 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                     ) {
                         Text(
                             num.toString(),
-                            color = textColor,
+                            color = if (completed) textColor.copy(alpha = 0.25f) else textColor,
                             fontFamily = font,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
@@ -394,10 +498,11 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                     onClick = {
                         selectedCell?.let { (sr, sc) ->
                             if (engine.initial[sr][sc] == 0) {
-                                    engine.user[sr][sc] = 0
-                                    highlightedMistakes = highlightedMistakes - setOf(sr to sc)
-                                    verificationMessage = ""
-                                    gridUpdateTrigger++
+                                engine.user[sr][sc] = 0
+                                engine.notes[sr][sc].clear()
+                                highlightedMistakes = highlightedMistakes - setOf(sr to sc)
+                                verificationMessage = ""
+                                gridUpdateTrigger++
                             }
                         }
                     },
@@ -417,13 +522,30 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         // Action Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
+            // Notes toggle
+            Button(
+                onClick = { notesMode = !notesMode },
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = if (notesMode) Color(0xFFFF9800) else if (isAccessible) Color(0xFFEEEEEE) else Color(0xFF2E2E2E)
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(36.dp)
+            ) {
+                Text(
+                    if (notesMode) "notes: on" else "notes: off",
+                    color = if (notesMode) Color.Black else textColor,
+                    fontFamily = font,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+
             // Verify button
             Button(
                 onClick = {
@@ -450,13 +572,14 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = foundColor
                 ),
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(36.dp)
+                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(36.dp)
             ) {
                 Text(
-                    "verify board",
+                    "verify",
                     color = Color.Black,
                     fontFamily = font,
-                    fontSize = 12.sp
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
             }
 
@@ -468,13 +591,14 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = if (isAccessible) Color(0xFFEEEEEE) else Color(0xFF2E2E2E)
                 ),
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(36.dp)
+                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(36.dp)
             ) {
                 Text(
-                    "new scramble",
+                    "new",
                     color = textColor,
                     fontFamily = font,
-                    fontSize = 12.sp
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
             }
         }
@@ -493,10 +617,10 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                 "ipv5-sudoku-$difficulty-$hexHash"
             }
 
-            val shareableText = remember(puzzleGuid, difficulty) {
+            val shareableText = remember(puzzleGuid, difficulty, elapsedSeconds) {
                 "ipv5 sudoku verification report\n" +
                 "puzzle guid $puzzleGuid\n" +
-                "difficulty $difficulty\n" +
+                "difficulty $difficulty | time ${formatElapsed(elapsedSeconds)}\n" +
                 "matrix protocol fully resolved"
             }
 
@@ -512,7 +636,7 @@ fun SudokuPanel(onCloseApp: () -> Unit = { exitApp() }) {
                         Text("all protocol matrices verified and settled", color = textColor.copy(alpha = 0.8f), fontFamily = font)
                         Spacer(Modifier.height(12.dp))
                         Text("puzzle guid $puzzleGuid", color = textColor, fontFamily = font, fontWeight = FontWeight.SemiBold)
-                        Text("difficulty $difficulty", color = textColor.copy(alpha = 0.8f), fontFamily = font)
+                        Text("difficulty $difficulty | time ${formatElapsed(elapsedSeconds)}", color = textColor.copy(alpha = 0.8f), fontFamily = font)
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {

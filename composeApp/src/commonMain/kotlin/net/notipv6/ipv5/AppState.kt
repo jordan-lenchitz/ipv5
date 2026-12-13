@@ -13,6 +13,7 @@ object GlobalAppState {
     val currentBgColor = mutableStateOf(getRandomVibrantColor())
     val currentNavColor = mutableStateOf(getRandomVibrantColor())
     val currentTextColor = mutableStateOf(getContrastingColor(currentBgColor.value))
+    val currentNavTextColor = mutableStateOf(getContrastingColor(currentNavColor.value))
 
     val fonts = listOf(
         FontFamily.Default,
@@ -53,11 +54,14 @@ object GlobalAppState {
             currentBgColor.value = Color.White
             currentNavColor.value = Color.LightGray
             currentTextColor.value = Color.Black
+            currentNavTextColor.value = Color.Black
         } else {
             val bg = getRandomVibrantColor()
+            val nav = getRandomVibrantColor()
             currentBgColor.value = bg
-            currentNavColor.value = getRandomVibrantColor()
+            currentNavColor.value = nav
             currentTextColor.value = getContrastingColor(bg)
+            currentNavTextColor.value = getContrastingColor(nav)
         }
     }
 }

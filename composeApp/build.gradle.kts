@@ -66,8 +66,8 @@ android {
         applicationId = "net.notipv6.ipv5"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.1.2"
+        versionCode = 9
+        versionName = "1.2.0"
     }
     signingConfigs {
         create("release") {

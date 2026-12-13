@@ -1,8 +1,10 @@
 package net.notipv6.ipv5
 
+import androidx.compose.runtime.Composable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import platform.Foundation.*
+import platform.UIKit.UIDevice
 import platform.posix.*
 import kotlinx.cinterop.*
 
@@ -66,4 +68,16 @@ actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).t
 
 actual fun exitApp() {
     platform.posix.exit(0)
+}
+
+actual fun getBatteryLevel(): Int? {
+    val device = UIDevice.currentDevice
+    device.batteryMonitoringEnabled = true
+    val level = device.batteryLevel
+    return if (level < 0f) null else (level * 100f).toInt().coerceIn(0, 100)
+}
+
+@Composable
+actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    // No hardware back button on iOS
 }

@@ -96,8 +96,8 @@ fun FinOpsPanel() {
 
     LaunchedEffect(Unit) {
         while(true) {
-            delay(10)
-            totalBurned.value += (burnRate.value / 100.0)
+            delay(50)
+            totalBurned.value += (burnRate.value / 20.0)
             burnRate.value += Random.nextDouble(-10.0, 50.0)
         }
     }
@@ -300,15 +300,28 @@ fun TelemetryPanel() = AbsurdPanel("Telemetry", "You have blinked 14 times since
 fun VoidPanel() = Box(Modifier.fillMaxSize().background(color = Color.Black))
 @Composable
 fun ChaosPanel() {
+    val isAccessible = GlobalAppState.accessibilityMode.value
     val color = remember { mutableStateOf(Color.White) }
-    LaunchedEffect(Unit) {
-        while(true) {
-            delay(50)
-            color.value = Color(Random.nextInt())
+    LaunchedEffect(isAccessible) {
+        if (isAccessible) {
+            color.value = Color.White
+        } else {
+            while(true) {
+                delay(50)
+                color.value = Color(Random.nextInt())
+            }
         }
     }
-    Box(Modifier.fillMaxSize().background(color = color.value), contentAlignment = Alignment.Center) {
-        Text("system collapse".lowercase(), fontSize = 48.sp, fontWeight = FontWeight.Bold, color = Color.White)
+    Box(
+        Modifier.fillMaxSize().background(color = if (isAccessible) Color.White else color.value),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (isAccessible) "system collapse (safe mode)" else "system collapse",
+            fontSize = if (isAccessible) 28.sp else 48.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isAccessible) Color.Black else Color.White
+        )
     }
 }
 

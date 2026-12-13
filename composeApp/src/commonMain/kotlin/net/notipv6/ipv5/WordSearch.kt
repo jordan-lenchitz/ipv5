@@ -1,7 +1,9 @@
 package net.notipv6.ipv5
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 
 import androidx.compose.foundation.border
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 enum class Direction(val dx: Int, val dy: Int) {
@@ -158,12 +161,57 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
     var foundWords by remember { mutableStateOf(setOf<String>()) }
     var showVictoryDialog by remember { mutableStateOf(false) }
     var debugClickCount by remember { mutableStateOf(0) }
+    var hintedCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var hintsUsed by remember(wordsToFind) { mutableStateOf(0) }
+    var elapsedSeconds by remember(wordsToFind) { mutableStateOf(0) }
+    val haptic = LocalHapticFeedback.current
     val isAccessible = GlobalAppState.accessibilityMode.value
     val foundColor = Color(0xFF4DB6AC) // Soul-soothing soft teal
     val textColor = if (isAccessible) Color.Black else GlobalAppState.currentTextColor.value
     val font = FontFamily.Default // Sexy Dyslexia Friendly Font (Clean Sans-Serif)
 
     var gridSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    // Timer ticks while puzzle is unsolved
+    LaunchedEffect(wordsToFind, showVictoryDialog) {
+        if (!showVictoryDialog) {
+            while (foundWords.size < wordsToFind.size) {
+                delay(1000)
+                elapsedSeconds++
+            }
+        }
+    }
+
+    // Clear hint highlight after 2.5 seconds
+    LaunchedEffect(hintedCell) {
+        if (hintedCell != null) {
+            delay(2500)
+            hintedCell = null
+        }
+    }
+
+    // O(1) lookup sets instead of recomputing per cell per frame
+    val foundCells = remember(engine, foundWords) {
+        buildSet {
+            for (loc in engine.placedWords) {
+                if (foundWords.contains(loc.word)) {
+                    for (i in loc.word.indices) {
+                        add((loc.x + i * loc.dir.dx) to (loc.y + i * loc.dir.dy))
+                    }
+                }
+            }
+        }
+    }
+
+    val selectedCells = remember(selectedStart, selectedEnd) {
+        computeSelectionCells(selectedStart, selectedEnd)
+    }
+
+    fun formatElapsed(sec: Int): String {
+        val m = sec / 60
+        val s = sec % 60
+        return "${m}:${s.toString().padStart(2, '0')}"
+    }
 
     ChaoticPanel(title = "word search") {
         Column(
@@ -172,7 +220,7 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
         ) {
             val statusText = if (gridSize >= 16) "mtu $gridSize jumbo" else "1500 mtu"
             Text(
-                "find ${wordsToFind.size - foundWords.size} more codes $statusText".lowercase(),
+                "find ${wordsToFind.size - foundWords.size} more codes | $statusText | ${formatElapsed(elapsedSeconds)}".lowercase(),
                 style = MaterialTheme.typography.subtitle2,
                 color = textColor.copy(alpha = 0.7f),
                 fontFamily = font,
@@ -218,18 +266,23 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                 onDragStart = { offset ->
                                     val x = (offset.x / cellWidth).toInt().coerceIn(0 until gridSize)
                                     val y = (offset.y / cellHeight).toInt().coerceIn(0 until gridSize)
-                                    selectedStart = x to y
-                                    selectedEnd = x to y
+                                    val cell = x to y
+                                    selectedStart = cell
+                                    selectedEnd = cell
                                 },
                                 onDrag = { change, _ ->
                                     val x = (change.position.x / cellWidth).toInt().coerceIn(0 until gridSize)
                                     val y = (change.position.y / cellHeight).toInt().coerceIn(0 until gridSize)
-                                    selectedEnd = x to y
+                                    val cell = x to y
+                                    if (cell != selectedEnd) {
+                                        selectedEnd = cell
+                                    }
                                 },
                                 onDragEnd = {
                                     if (selectedStart != null && selectedEnd != null) {
                                         checkSelection(selectedStart!!, selectedEnd!!, engine, wordsToFind) { found ->
-                                            if (found != null) {
+                                            if (found != null && !foundWords.contains(found)) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 val newFound = foundWords + found
                                                 foundWords = newFound
                                                 if (newFound.size == wordsToFind.size) {
@@ -254,8 +307,10 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                         Row(modifier = Modifier.weight(1f)) {
                             for (x in 0 until gridSize) {
                                 val char = engine.grid[y][x]
-                                val isPartOfSelection = isCellInCurrentSelection(x, y, selectedStart, selectedEnd)
-                                val isPartOfFound = isCellInFoundWord(x, y, engine.placedWords, foundWords)
+                                val cellCoord = x to y
+                                val isPartOfSelection = selectedCells.contains(cellCoord)
+                                val isPartOfFound = foundCells.contains(cellCoord)
+                                val isHinted = hintedCell == cellCoord
 
                                 Box(
                                     modifier = Modifier
@@ -265,6 +320,7 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                         .background(
                                             when {
                                                 isPartOfSelection -> Color.Yellow.copy(alpha = 0.7f)
+                                                isHinted -> Color(0xFFFF9800).copy(alpha = 0.75f)
                                                 isPartOfFound -> foundColor.copy(alpha = 0.4f)
                                                 else -> Color.Transparent
                                             },
@@ -272,7 +328,11 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                         )
                                         .border(
                                             if (gridSize > 24) 0.1.dp else 0.5.dp, 
-                                            if (isPartOfSelection) Color.Yellow else textColor.copy(alpha = 0.1f), 
+                                            when {
+                                                isPartOfSelection -> Color.Yellow
+                                                isHinted -> Color(0xFFFF9800)
+                                                else -> textColor.copy(alpha = 0.1f)
+                                            }, 
                                             RoundedCornerShape(adaptiveCorner)
                                         ),
                                     contentAlignment = Alignment.Center
@@ -287,10 +347,10 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                                                 trim = LineHeightStyle.Trim.Both
                                             )
                                         ),
-                                        fontWeight = if (isPartOfFound || isPartOfSelection) FontWeight.ExtraBold else FontWeight.Normal,
+                                        fontWeight = if (isPartOfFound || isPartOfSelection || isHinted) FontWeight.ExtraBold else FontWeight.Normal,
                                         fontSize = adaptiveFontSize,
                                         color = when {
-                                            isPartOfSelection -> Color.Black
+                                            isPartOfSelection || isHinted -> Color.Black
                                             isPartOfFound -> foundColor
                                             else -> textColor
                                         },
@@ -332,25 +392,52 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
 
             Spacer(Modifier.height(12.dp))
 
-            Button(
-                onClick = {
-                    wordsToFind = wordPool.shuffled().take(8)
-                    foundWords = emptySet()
-                    selectedStart = null
-                    selectedEnd = null
-                    showVictoryDialog = false
-                },
-                modifier = Modifier.height(36.dp),
-                colors = ButtonDefaults.buttonColors(
-                    backgroundColor = if (isAccessible) Color.White else Color(0xFF6200EE)
-                )
-            ) {
-                Text(
-                    "re-scramble".lowercase(), 
-                    color = if (isAccessible) Color.Black else Color.White, 
-                    fontFamily = font, 
-                    fontSize = 12.sp
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val remaining = engine.placedWords.filter { !foundWords.contains(it.word) }
+                        if (remaining.isNotEmpty()) {
+                            val pick = remaining.random()
+                            hintedCell = pick.x to pick.y
+                            hintsUsed++
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    enabled = foundWords.size < wordsToFind.size,
+                    modifier = Modifier.height(36.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = if (isAccessible) Color.LightGray else Color(0xFFFF9800)
+                    )
+                ) {
+                    Text(
+                        "hint ($hintsUsed)",
+                        color = if (isAccessible) Color.Black else Color.White,
+                        fontFamily = font,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        wordsToFind = wordPool.shuffled().take(8)
+                        foundWords = emptySet()
+                        selectedStart = null
+                        selectedEnd = null
+                        hintedCell = null
+                        showVictoryDialog = false
+                    },
+                    modifier = Modifier.height(36.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = if (isAccessible) Color.White else Color(0xFF6200EE)
+                    )
+                ) {
+                    Text(
+                        "re-scramble".lowercase(), 
+                        color = if (isAccessible) Color.Black else Color.White, 
+                        fontFamily = font, 
+                        fontSize = 12.sp
+                    )
+                }
             }
             
             if (showVictoryDialog) {
@@ -365,11 +452,12 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                     "ipv5-$gridSize-$hexHash"
                 }
 
-                val shareableText = remember(puzzleGuid, wordsToFind, gridSize) {
+                val shareableText = remember(puzzleGuid, wordsToFind, gridSize, elapsedSeconds, hintsUsed) {
                     val statusText = if (gridSize >= 16) "jumbo" else "1500 mtu"
                     "ipv5 word search verification report\n" +
                     "puzzle guid $puzzleGuid\n" +
                     "grid size $statusText $gridSize x $gridSize\n" +
+                    "time ${formatElapsed(elapsedSeconds)} | hints $hintsUsed\n" +
                     "words ${wordsToFind.joinToString(" ")}"
                 }
 
@@ -385,6 +473,7 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
                             Spacer(Modifier.height(12.dp))
                             Text("puzzle guid $puzzleGuid", color = textColor, fontFamily = font, fontWeight = FontWeight.SemiBold)
                             Text("grid size ${if (gridSize >= 16) "jumbo" else "1500 mtu"} $gridSize x $gridSize", color = textColor.copy(alpha = 0.8f), fontFamily = font)
+                            Text("time ${formatElapsed(elapsedSeconds)} | hints $hintsUsed", color = textColor.copy(alpha = 0.8f), fontFamily = font)
                             Spacer(Modifier.height(8.dp))
                             Button(
                                 onClick = {
@@ -444,38 +533,25 @@ fun WordSearchPanel(onCloseApp: () -> Unit = { exitApp() }) {
     }
 }
 
-private fun isCellInCurrentSelection(x: Int, y: Int, start: Pair<Int, Int>?, end: Pair<Int, Int>?): Boolean {
-    if (start == null || end == null) return false
-    
+private fun computeSelectionCells(start: Pair<Int, Int>?, end: Pair<Int, Int>?): Set<Pair<Int, Int>> {
+    if (start == null || end == null) return emptySet()
+
     val dx = end.first - start.first
     val dy = end.second - start.second
     val adx = kotlin.math.abs(dx)
     val ady = kotlin.math.abs(dy)
-    
-    // Check if it's on a valid line (horizontal, vertical, or 45-degree diagonal)
-    if (dx != 0 && dy != 0 && adx != ady) return x == start.first && y == start.second
-    
+
+    if (dx != 0 && dy != 0 && adx != ady) return setOf(start)
+
     val stepX = if (dx == 0) 0 else dx / adx
     val stepY = if (dy == 0) 0 else dy / ady
     val length = kotlin.math.max(adx, ady)
-    
-    for (i in 0..length) {
-        if (start.first + i * stepX == x && start.second + i * stepY == y) return true
-    }
-    return false
-}
 
-private fun isCellInFoundWord(x: Int, y: Int, placedWords: List<WordLocation>, foundWords: Set<String>): Boolean {
-    for (loc in placedWords) {
-        if (foundWords.contains(loc.word)) {
-            for (i in loc.word.indices) {
-                val wx = loc.x + i * loc.dir.dx
-                val wy = loc.y + i * loc.dir.dy
-                if (wx == x && wy == y) return true
-            }
+    return buildSet(length + 1) {
+        for (i in 0..length) {
+            add((start.first + i * stepX) to (start.second + i * stepY))
         }
     }
-    return false
 }
 
 private fun checkSelection(start: Pair<Int, Int>, end: Pair<Int, Int>, engine: WordSearchEngine, wordsToFind: List<String>, onFound: (String?) -> Unit) {

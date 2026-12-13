@@ -17,6 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -248,7 +252,23 @@ object MoreFeaturesInteractive {
         InteractiveFeature(
             "IPv6 to IPv4 Translator",
             "Stuff long IPv6 lines into a hydraulic press to flatten them into 192.168.1.1."
-        ) { Ipv6ToIpv4TranslatorPlayground() }
+        ) { Ipv6ToIpv4TranslatorPlayground() },
+        InteractiveFeature(
+            "IPv5 Subnet Calculator (Wrong)",
+            "Compute mathematically dubious 5-octet CIDR ranges, 5D broadcasts, and NaN hosts."
+        ) { Ipv5SubnetCalculatorPlayground() },
+        InteractiveFeature(
+            "Quantum Traceroute",
+            "Resolve real domains and watch packets hop through lunar relays and smart fridges."
+        ) { QuantumTraceroutePlayground() },
+        InteractiveFeature(
+            "Carrier Pigeon Telemetry",
+            "Dispatch RFC 1149 payloads by bird and toss breadcrumbs to boost bandwidth."
+        ) { CarrierPigeonTelemetryPlayground() },
+        InteractiveFeature(
+            "Ethernet Cable Unplugger",
+            "Yank a live RJ45 cable out of production to test your failover nerves."
+        ) { EthernetCableUnpluggerPlayground() }
     )
 }
 
@@ -1794,5 +1814,298 @@ fun Ipv6ToIpv4TranslatorPlayground() {
         }
         Spacer(Modifier.height(8.dp))
         Text(pressedResult, color = textC, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption)
+    }
+}
+
+// -------------------------------------------------------------
+// 37. IPv5 Subnet Calculator (Wrong)
+// -------------------------------------------------------------
+@Composable
+fun Ipv5SubnetCalculatorPlayground() {
+    val textC = GlobalAppState.currentTextColor.value
+    val bgC = GlobalAppState.currentBgColor.value
+    val clipboard = LocalClipboardManager.current
+    var address by remember { mutableStateOf("10.42.5.199.7") }
+    var cidr by remember { mutableStateOf(40.5f) }
+    var copied by remember { mutableStateOf(false) }
+
+    val octets = remember(address) {
+        address.split(".").mapNotNull { it.toIntOrNull()?.coerceIn(0, 255) }.let {
+            if (it.size >= 5) it.take(5) else it + List(5 - it.size) { 5 }
+        }
+    }
+    val networkId = "${octets[0]}.${octets[1]}.${octets[2]}.0.maybe"
+    val broadcast = "${octets[0]}.${octets[1]}.255.255.999"
+    val usableHosts = when {
+        cidr > 40f -> "NaN (quantum overflow)"
+        cidr < 10f -> "at least 7"
+        else -> "${(42 - cidr.toInt()).coerceAtLeast(1) * 1337}ish"
+    }
+    val report = "ipv5 subnet report\ninput $address /${cidr.toInt()}.5\nnetwork $networkId\nbroadcast $broadcast\nusable hosts $usableHosts"
+
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        TextField(
+            value = address,
+            onValueChange = {
+                address = it
+                copied = false
+            },
+            label = { Text("5-Octet IPv5 Address", color = textC) },
+            colors = TextFieldDefaults.textFieldColors(textColor = textC, focusedLabelColor = textC),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("CIDR Prefix: /${cidr.toInt()}.5", color = textC, fontWeight = FontWeight.Bold)
+        Slider(
+            value = cidr,
+            onValueChange = {
+                cidr = it
+                copied = false
+            },
+            valueRange = 1f..45f,
+            colors = SliderDefaults.colors(thumbColor = textC, activeTrackColor = textC)
+        )
+        Spacer(Modifier.height(8.dp))
+        Card(backgroundColor = textC.copy(alpha = 0.1f), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("network id: $networkId", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("5d broadcast: $broadcast", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("subnet mask: 255.255.0.255.128", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("usable hosts: $usableHosts", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("rfc compliance: negative 14 percent", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    address = IPv5Address.random().octets.joinToString(".")
+                    copied = false
+                },
+                colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Randomize IPv5")
+            }
+            Button(
+                onClick = {
+                    clipboard.setText(AnnotatedString(report))
+                    copied = true
+                },
+                colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (copied) "Copied" else "Copy Breakdown")
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// 38. Quantum Traceroute
+// -------------------------------------------------------------
+@Composable
+fun QuantumTraceroutePlayground() {
+    val textC = GlobalAppState.currentTextColor.value
+    val bgC = GlobalAppState.currentBgColor.value
+    var target by remember { mutableStateOf("example.com") }
+    var tracing by remember { mutableStateOf(false) }
+    val hops = remember { mutableStateListOf<String>() }
+    val scope = rememberCoroutineScope()
+
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        TextField(
+            value = target,
+            onValueChange = { target = it },
+            label = { Text("Destination Host", color = textC) },
+            colors = TextFieldDefaults.textFieldColors(textColor = textC, focusedLabelColor = textC),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = {
+                if (!tracing) {
+                    tracing = true
+                    hops.clear()
+                    scope.launch {
+                        val resolved = resolveDns(target) ?: "5.5.5.5.5"
+                        val route = listOf(
+                            "hop 1  127.0.0.1.0  1ms  local coffee router",
+                            "hop 2  192.168.42.9.1  14ms  neighbors smart fridge",
+                            "hop 3  10.99.0.1.7  384ms  lunar reflector relay",
+                            "hop 4  172.16.1974.11.5  77ms  boston pdp11 bunker",
+                            "hop 5  0.0.0.0.0  999ms  briefly entered the void",
+                            "hop 6  $resolved  ${Random.nextInt(12, 88)}ms  destination reached"
+                        )
+                        for (hop in route) {
+                            hops.add(hop)
+                            delay(450)
+                        }
+                        tracing = false
+                    }
+                }
+            },
+            enabled = !tracing,
+            colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (tracing) "Tracing Quantum Path..." else "Launch Quantum Traceroute")
+        }
+        Spacer(Modifier.height(12.dp))
+        if (hops.isNotEmpty()) {
+            Card(backgroundColor = textC.copy(alpha = 0.1f), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    hops.forEach { line ->
+                        Text(line, color = textC, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// 39. Carrier Pigeon Telemetry (RFC 1149)
+// -------------------------------------------------------------
+@Composable
+fun CarrierPigeonTelemetryPlayground() {
+    val textC = GlobalAppState.currentTextColor.value
+    val bgC = GlobalAppState.currentBgColor.value
+    val haptic = LocalHapticFeedback.current
+    var payload by remember { mutableStateOf("hello world") }
+    var inFlight by remember { mutableStateOf(false) }
+    var distancePct by remember { mutableStateOf(0f) }
+    var altitudeFt by remember { mutableStateOf(120) }
+    var crumbs by remember { mutableStateOf(0) }
+    var statusMsg by remember { mutableStateOf("Pigeon idle on rooftop perch") }
+
+    LaunchedEffect(inFlight) {
+        if (inFlight) {
+            while (inFlight && distancePct < 1f) {
+                delay(200)
+                val boost = 0.025f + (crumbs * 0.005f).coerceAtMost(0.05f)
+                distancePct = (distancePct + boost).coerceAtMost(1f)
+                altitudeFt = (altitudeFt + Random.nextInt(-15, 22)).coerceIn(40, 950)
+                if (distancePct >= 1f) {
+                    inFlight = false
+                    statusMsg = "RFC 1149 delivery confirmed with $crumbs breadcrumb boosts"
+                }
+            }
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        TextField(
+            value = payload,
+            onValueChange = { payload = it },
+            label = { Text("Scroll Payload", color = textC) },
+            colors = TextFieldDefaults.textFieldColors(textColor = textC, focusedLabelColor = textC),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("🕊️ altitude ${altitudeFt}ft | progress ${(distancePct * 100).toInt()}%", color = textC, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(progress = distancePct, modifier = Modifier.fillMaxWidth(), color = textC)
+        Spacer(Modifier.height(8.dp))
+        Text(statusMsg, color = textC.copy(alpha = 0.8f), fontSize = 12.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    distancePct = 0f
+                    crumbs = 0
+                    altitudeFt = 120
+                    inFlight = true
+                    statusMsg = "Pigeon airborne carrying ${payload.length} bytes"
+                },
+                enabled = !inFlight,
+                colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Dispatch Bird")
+            }
+            Button(
+                onClick = {
+                    if (inFlight) {
+                        crumbs++
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        statusMsg = "Breadcrumb tossed! Bandwidth boosted"
+                    }
+                },
+                enabled = inFlight,
+                colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Toss Crumb ($crumbs)")
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// 40. Ethernet Cable Unplugger
+// -------------------------------------------------------------
+@Composable
+fun EthernetCableUnpluggerPlayground() {
+    val textC = GlobalAppState.currentTextColor.value
+    val bgC = GlobalAppState.currentBgColor.value
+    val haptic = LocalHapticFeedback.current
+    var pullTension by remember { mutableStateOf(0f) }
+    var unplugged by remember { mutableStateOf(false) }
+
+    val alertText = when {
+        unplugged -> "CRITICAL: Production rack offline! Failover routed to hamster wheel."
+        pullTension > 0.7f -> "WARNING: Clip bending! Slack channels starting to panic..."
+        pullTension > 0.3f -> "CAUTION: Link light flickering amber. Packets nervous."
+        else -> "LINK UP: 10Gbps Cat6 securely seated in prod-switch-01."
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(90.dp)
+                .border(2.dp, if (unplugged) Color.Red else textC, RoundedCornerShape(8.dp))
+                .background(if (unplugged) Color.Red.copy(alpha = 0.15f) else textC.copy(alpha = 0.08f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (unplugged) "🔌  ===X===  RJ45 UNPLUGGED" else "🟢  =======🔌  RJ45 LOCKED",
+                color = if (unplugged) Color.Red else textC,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 18.sp
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Pull Force: ${(pullTension * 100).toInt()}%", color = textC, fontWeight = FontWeight.Bold)
+        Slider(
+            value = pullTension,
+            onValueChange = { v ->
+                pullTension = v
+                if (v >= 0.98f && !unplugged) {
+                    unplugged = true
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            },
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = if (unplugged) Color.Red else textC,
+                activeTrackColor = if (unplugged) Color.Red else textC
+            )
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(alertText, color = if (unplugged) Color.Red else textC, textAlign = TextAlign.Center, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(12.dp))
+        if (unplugged) {
+            Button(
+                onClick = {
+                    unplugged = false
+                    pullTension = 0f
+                },
+                colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC)
+            ) {
+                Text("Plug Cable Back In Quickly")
+            }
+        }
     }
 }
