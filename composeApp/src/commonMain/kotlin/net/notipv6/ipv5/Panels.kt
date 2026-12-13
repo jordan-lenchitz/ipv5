@@ -152,6 +152,9 @@ fun SplunkPanel() {
 
 @Composable
 fun GrafanaPanel() {
+    val telemetry = remember { getDeviceTelemetry() }
+    val tempLabel = telemetry.batteryTempC?.let { "${it}°c (real battery)" } ?: "99.9°c (estimated)"
+
     ChaoticPanel(title = "grafana dashboard") {
         Column {
             Text("metric: customer satisfaction".lowercase())
@@ -166,9 +169,14 @@ fun GrafanaPanel() {
             }
             
             Spacer(Modifier.height(16.dp))
-            Text("metric: router temperature".lowercase())
+            Text("metric: router temperature — $tempLabel".lowercase())
             Box(modifier = Modifier.fillMaxWidth().height(100.dp).background(color = Color.Black)) {
-                Text("🔥", modifier = Modifier.align(Alignment.Center), fontSize = 48.sp)
+                Column(modifier = Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("🔥", fontSize = 40.sp)
+                    if (telemetry.batteryTempC != null) {
+                        Text("${telemetry.batteryTempC}°c", color = Color.Yellow, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }
@@ -295,7 +303,65 @@ fun DatabasePanel() = AbsurdPanel("Database", "Single 4GB Excel file on a shared
 @Composable
 fun ApiDocsPanel() = AbsurdPanel("API Docs", "Endpoint '/' returns 418 I'm a teapot.")
 @Composable
-fun TelemetryPanel() = AbsurdPanel("Telemetry", "You have blinked 14 times since opening this app.")
+fun TelemetryPanel() {
+    var telemetry by remember { mutableStateOf(getDeviceTelemetry()) }
+    val sensors by rememberLiveSensorReadings(enabled = true)
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2000)
+            telemetry = getDeviceTelemetry()
+        }
+    }
+
+    ChaoticPanel(title = "definitely-not-telemetry") {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(
+                "you have blinked 14 times since opening this app.",
+                style = MaterialTheme.typography.subtitle1,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "100% on-device. zero permissions. never leaves your phone.",
+                style = MaterialTheme.typography.caption
+            )
+            Spacer(Modifier.height(12.dp))
+
+            val rows = listOf(
+                "hardware" to "${telemetry.model} (${telemetry.abi})",
+                "os" to telemetry.osVersion,
+                "cpu" to "${telemetry.cpuCores} logical cores",
+                "display" to "${telemetry.screenResolution} @ ${telemetry.densityDpi}dpi (${telemetry.refreshRateHz}hz)",
+                "uptime" to telemetry.uptimeFormatted,
+                "app heap" to "${telemetry.heapUsedMb} mb / ${telemetry.heapMaxMb} mb",
+                "power" to telemetry.chargingSource,
+                "battery temp" to (telemetry.batteryTempC?.let { "${it}°c" } ?: "n/a"),
+                "battery voltage" to (telemetry.batteryVoltageMv?.let { "${it}mv" } ?: "n/a"),
+                "magnetometer" to (sensors.magneticFluxUt?.let { "${it.toInt()} µt" } ?: "n/a"),
+                "ambient light" to (sensors.ambientLightLux?.let { "${it.toInt()} lux" } ?: "n/a"),
+                "barometer" to (sensors.pressureHpa?.let { "${it.toInt()} hpa" } ?: "n/a"),
+                "accelerometer" to (sensors.accelMagnitude?.let { "${(it * 10).toInt() / 10.0} m/s²" } ?: "n/a")
+            )
+
+            rows.forEach { (k, v) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(k, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Text(v.lowercase(), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+                Divider(color = LocalContentColor.current.copy(alpha = 0.15f))
+            }
+        }
+    }
+}
 @Composable
 fun VoidPanel() = Box(Modifier.fillMaxSize().background(color = Color.Black))
 @Composable

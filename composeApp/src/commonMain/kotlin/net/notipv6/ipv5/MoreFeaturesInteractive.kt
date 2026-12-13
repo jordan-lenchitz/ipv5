@@ -268,7 +268,11 @@ object MoreFeaturesInteractive {
         InteractiveFeature(
             "Ethernet Cable Unplugger",
             "Yank a live RJ45 cable out of production to test your failover nerves."
-        ) { EthernetCableUnpluggerPlayground() }
+        ) { EthernetCableUnpluggerPlayground() },
+        InteractiveFeature(
+            "Quantum Flux & Atmosphere Meter",
+            "Sample real magnetometer, barometer, and light sensors to forge an IPv5 address."
+        ) { QuantumFluxSensorPlayground() }
     )
 }
 
@@ -2106,6 +2110,60 @@ fun EthernetCableUnpluggerPlayground() {
             ) {
                 Text("Plug Cable Back In Quickly")
             }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// 41. Quantum Flux & Atmosphere Meter
+// -------------------------------------------------------------
+@Composable
+fun QuantumFluxSensorPlayground() {
+    val textC = GlobalAppState.currentTextColor.value
+    val bgC = GlobalAppState.currentBgColor.value
+    val haptic = LocalHapticFeedback.current
+    val sensors by rememberLiveSensorReadings(enabled = true)
+    var capturedIp by remember { mutableStateOf("") }
+
+    val mag = sensors.magneticFluxUt ?: 48.0f
+    val lux = sensors.ambientLightLux ?: 120.0f
+    val hpa = sensors.pressureHpa ?: 1013.0f
+    val stability = (1f - ((mag - 45f).let { if (it < 0) -it else it } / 100f)).coerceIn(0.05f, 1f)
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+        Text("Live On-Device Sensor Feed", fontWeight = FontWeight.Bold, color = textC)
+        Spacer(Modifier.height(12.dp))
+        Card(backgroundColor = textC.copy(alpha = 0.1f), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text("magnetometer: ${sensors.magneticFluxUt?.let { "${it.toInt()} ut" } ?: "sensor unavailable"}", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("ambient light: ${sensors.ambientLightLux?.let { "${it.toInt()} lux" } ?: "sensor unavailable"}", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("barometer: ${sensors.pressureHpa?.let { "${it.toInt()} hpa" } ?: "sensor unavailable"}", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("accelerometer: ${sensors.accelMagnitude?.let { "${(it * 10).toInt() / 10.0} ms2" } ?: "sensor unavailable"}", color = textC, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Quantum Field Stability: ${(stability * 100).toInt()}%", color = textC, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        LinearProgressIndicator(progress = stability, modifier = Modifier.fillMaxWidth(), color = textC)
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = {
+                val o1 = (mag.toInt() and 0xFF)
+                val o2 = (lux.toInt() and 0xFF)
+                val o3 = (hpa.toInt() and 0xFF)
+                val o4 = ((o1 xor o2) and 0xFF)
+                val o5 = ((o2 + o3) and 0xFF)
+                capturedIp = "$o1.$o2.$o3.$o4.$o5"
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            },
+            colors = ButtonDefaults.buttonColors(backgroundColor = textC, contentColor = bgC),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Harvest Entropy Into IPv5")
+        }
+        if (capturedIp.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("forged sensor ipv5: $capturedIp", color = textC, fontWeight = FontWeight.ExtraBold, fontFamily = FontFamily.Monospace)
         }
     }
 }

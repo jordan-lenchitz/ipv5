@@ -1,10 +1,15 @@
 package net.notipv6.ipv5
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import platform.Foundation.*
 import platform.UIKit.UIDevice
+import platform.UIKit.UIDeviceBatteryState
+import platform.UIKit.UIScreen
 import platform.posix.*
 import kotlinx.cinterop.*
 
@@ -75,6 +80,51 @@ actual fun getBatteryLevel(): Int? {
     device.batteryMonitoringEnabled = true
     val level = device.batteryLevel
     return if (level < 0f) null else (level * 100f).toInt().coerceIn(0, 100)
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun getDeviceTelemetry(): DeviceTelemetry {
+    val device = UIDevice.currentDevice
+    device.batteryMonitoringEnabled = true
+    val proc = NSProcessInfo.processInfo
+    val uptimeSec = proc.systemUptime.toLong()
+    val days = uptimeSec / 86400L
+    val hours = (uptimeSec % 86400L) / 3600L
+    val mins = (uptimeSec % 3600L) / 60L
+    val uptimeStr = if (days > 0) "${days}d ${hours}h ${mins}m" else "${hours}h ${mins}m"
+
+    val screen = UIScreen.mainScreen
+    val scale = screen.scale
+    val maxFps = screen.maximumFramesPerSecond.toInt().coerceAtLeast(60)
+    val charging = when (device.batteryState) {
+        UIDeviceBatteryState.UIDeviceBatteryStateCharging -> "charging"
+        UIDeviceBatteryState.UIDeviceBatteryStateFull -> "full (tethered)"
+        UIDeviceBatteryState.UIDeviceBatteryStateUnplugged -> "unplugged (battery)"
+        else -> "unknown"
+    }
+
+    val totalMemMb = (proc.physicalMemory / (1024uL * 1024uL)).toLong()
+
+    return DeviceTelemetry(
+        model = device.model,
+        osVersion = "${device.systemName} ${device.systemVersion}",
+        cpuCores = proc.processorCount.toInt(),
+        abi = "arm64",
+        uptimeFormatted = uptimeStr,
+        heapUsedMb = 0L,
+        heapMaxMb = totalMemMb.coerceAtLeast(1L),
+        screenResolution = "${scale.toInt()}x retina",
+        densityDpi = (scale * 160.0).toInt(),
+        refreshRateHz = maxFps,
+        batteryTempC = null,
+        batteryVoltageMv = null,
+        chargingSource = charging
+    )
+}
+
+@Composable
+actual fun rememberLiveSensorReadings(enabled: Boolean): State<LiveSensorReadings> {
+    return remember { mutableStateOf(LiveSensorReadings()) }
 }
 
 @Composable

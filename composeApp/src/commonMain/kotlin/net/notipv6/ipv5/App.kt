@@ -757,12 +757,31 @@ fun DashboardScreen() {
     var quantumState by remember { mutableStateOf("superposition") }
     var cloudDensity by remember { mutableStateOf(Random.nextInt(0, 100)) }
     var copiedNotice by remember { mutableStateOf("") }
+    var telemetry by remember { mutableStateOf(getDeviceTelemetry()) }
+    val sensors by rememberLiveSensorReadings(enabled = true)
+    var lastShakeMs by remember { mutableStateOf(0L) }
     var isVerifying by remember { mutableStateOf(false) }
     val verificationLogs = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val navTextColor = if (isAccessible) Color.Black else GlobalAppState.currentNavTextColor.value
+
+    // Shake phone to re-polarize quantum field!
+    LaunchedEffect(sensors.accelMagnitude) {
+        val mag = sensors.accelMagnitude ?: return@LaunchedEffect
+        val now = currentTimeMillis()
+        if (mag > 21f && now - lastShakeMs > 1200L) {
+            lastShakeMs = now
+            ip = IPv5Address.random()
+            cloudDensity = Random.nextInt(0, 100)
+            if (isIpv7) ipv7Address = IPv5Address.randomIPv7()
+            telemetry = getDeviceTelemetry()
+            if (!isAccessible) GlobalAppState.refreshColors()
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            copiedNotice = "quantum shake detected! field re-polarized"
+        }
+    }
 
     LaunchedEffect(Unit) {
         coroutineScope {
@@ -789,7 +808,17 @@ fun DashboardScreen() {
         Spacer(Modifier.height(16.dp))
         
         Text("quantum packet state: $quantumState", color = if(isAccessible) Color.Black else Color.Magenta, fontWeight = FontWeight.Bold, fontFamily = fontFamily)
-        Text("local cloud density: ${cloudDensity}% (routing impact: high)", style = MaterialTheme.typography.caption, fontFamily = fontFamily)
+        val envParts = buildList {
+            sensors.pressureHpa?.let { add("${it.toInt()} hpa") }
+            sensors.ambientLightLux?.let { add("${it.toInt()} lux") }
+            sensors.magneticFluxUt?.let { add("${it.toInt()} µt") }
+        }
+        val envLine = if (envParts.isNotEmpty()) {
+            "live sensors: ${envParts.joinToString(" | ")} | cloud: ${cloudDensity}%"
+        } else {
+            "local cloud density: ${cloudDensity}% (routing impact: high)"
+        }
+        Text(envLine, style = MaterialTheme.typography.caption, fontFamily = fontFamily)
         
         Spacer(Modifier.height(16.dp))
         Text("legacy protocols:", style = MaterialTheme.typography.h6, fontFamily = fontFamily)
@@ -838,23 +867,27 @@ fun DashboardScreen() {
             Text(copiedNotice, style = MaterialTheme.typography.caption, color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold, fontFamily = fontFamily)
             Spacer(Modifier.height(4.dp))
         }
+        val realVolt = telemetry.batteryVoltageMv?.let { "${it}mv" } ?: "${ip.fluxCapacitorState.toString().take(5)}v"
+        val realTemp = telemetry.batteryTempC?.let { " | ${it}°c" } ?: ""
         Text(
-            "flux: ${ip.fluxCapacitorState.toString().take(5)}v | qei: ${ip.quantumEntanglementIndex}",
+            "flux: $realVolt$realTemp | power: ${telemetry.chargingSource} | qei: ${ip.quantumEntanglementIndex}",
             style = MaterialTheme.typography.caption,
             fontFamily = fontFamily,
             color = if(isAccessible) Color.Black else Color.Gray,
-            modifier = Modifier.padding(bottom = 16.dp)
+            modifier = Modifier.padding(bottom = 12.dp)
         )
         Button(
             onClick = { 
                 ip = IPv5Address.random()
                 cloudDensity = Random.nextInt(0, 100)
+                telemetry = getDeviceTelemetry()
                 if (isIpv7) ipv7Address = IPv5Address.randomIPv7()
             },
             colors = ButtonDefaults.buttonColors(backgroundColor = if(isIpv7) Color.Red else Color(0xFF6200EE))
         ) {
             Text("re-polarize quantum field", fontFamily = fontFamily, color = Color.White)
         }
+        Text("tip: shake phone to re-polarize", style = MaterialTheme.typography.caption, fontFamily = fontFamily, color = if(isAccessible) Color.Black else Color.Gray)
         Spacer(Modifier.height(16.dp))
         Text("ipv5 protocol status: ${if (isIpv7) "mind blown" else "hyper-active"}", color = if(isIpv7) Color.Blue else Color(0xFF4CAF50), fontSize = if(isIpv7) 24.sp else 16.sp, fontFamily = titleFont)
         
@@ -1462,8 +1495,9 @@ fun AdminScreen() {
     val isIpv7 = GlobalAppState.ipv7Mode.value
     var ramStatus by remember { mutableStateOf("Low") }
     var load by remember { mutableStateOf(0.99f) }
+    var telemetry by remember { mutableStateOf(getDeviceTelemetry()) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Text("Admin Panel", style = MaterialTheme.typography.h4, fontFamily = if(isIpv7) FontFamily.Cursive else FontFamily.Default)
         Text("Restricted Access - Level 5 Clearance Required", color = Color.Red, style = MaterialTheme.typography.caption)
         Spacer(Modifier.height(24.dp))
@@ -1476,6 +1510,7 @@ fun AdminScreen() {
             onClick = { 
                 ramStatus = "Downloading..."
                 load = 0.42f
+                telemetry = getDeviceTelemetry()
                 ramStatus = "RAM Downloaded (Capacity: ∞)"
             },
             colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF2196F3))
@@ -1483,13 +1518,20 @@ fun AdminScreen() {
             Text("Download More RAM for Router", color = Color.White)
         }
         Text("RAM Status: $ramStatus", fontFamily = FontFamily.Monospace)
+        Text("Real App Heap: ${telemetry.heapUsedMb} MB / ${telemetry.heapMaxMb} MB", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.caption)
         
         Spacer(Modifier.height(16.dp))
+        Divider()
+        Spacer(Modifier.height(12.dp))
+        Text("Hardware Node: ${telemetry.model}", style = MaterialTheme.typography.body1)
+        Text("CPU: ${telemetry.cpuCores} cores (${telemetry.abi})", style = MaterialTheme.typography.body1)
+        Text("Display: ${telemetry.screenResolution} @ ${telemetry.refreshRateHz}Hz", style = MaterialTheme.typography.body1)
+        Text("Real Uptime: ${telemetry.uptimeFormatted}", style = MaterialTheme.typography.body1)
         Text("Active Entanglements: 1,337", style = MaterialTheme.typography.body1)
         Text("Banned IPs: localhost, 127.0.0.1, ::1", style = MaterialTheme.typography.body1)
         Text("Mainframe Status: VIBRATING", style = MaterialTheme.typography.body1)
         
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
         Button(
             onClick = { /* Do nothing */ }, 
             modifier = Modifier.fillMaxWidth(), 
