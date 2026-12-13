@@ -3,6 +3,7 @@ package net.notipv6.ipv5
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -142,6 +143,13 @@ private class PacketSweeperEngine(val size: Int, val mineCount: Int) {
         return count
     }
 
+    fun ensureInitializedForVictory() {
+        if (!initialized) {
+            placeMines(0, 0)
+        }
+        status = SweeperStatus.WON
+    }
+
     fun boardSignature(): String = buildString {
         for (r in 0 until size) {
             for (c in 0 until size) {
@@ -175,6 +183,7 @@ fun PacketSweeperPanel(onCloseApp: () -> Unit = { exitApp() }) {
     var flagMode by remember { mutableStateOf(false) }
     var elapsedSeconds by remember(difficulty, gameTrigger) { mutableStateOf(0) }
     var showVictoryDialog by remember { mutableStateOf(false) }
+    var secretTapCount by remember(difficulty, gameTrigger) { mutableStateOf(0) }
 
     val (gridSize, mineCount) = when (difficulty) {
         "easy" -> 8 to 10
@@ -235,7 +244,20 @@ fun PacketSweeperPanel(onCloseApp: () -> Unit = { exitApp() }) {
             style = MaterialTheme.typography.caption,
             color = textColor.copy(alpha = 0.65f),
             fontFamily = font,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            modifier = Modifier.clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) {
+                secretTapCount++
+                if (secretTapCount >= 5) {
+                    secretTapCount = 0
+                    engine.ensureInitializedForVictory()
+                    boardVersion++
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showVictoryDialog = true
+                }
+            }
         )
         Spacer(Modifier.height(10.dp))
 

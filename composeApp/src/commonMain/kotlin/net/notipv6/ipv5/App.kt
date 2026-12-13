@@ -421,7 +421,7 @@ fun App() {
                                      randomizeScreens()
                                  }) {
                                      Text(
-                                         if (GlobalAppState.accessibilityMode.value) "a11y: on" else "a11y: off",
+                                         if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
                                          color = navTextColor
                                      )
                                  }
@@ -1543,7 +1543,7 @@ fun DevScreen() {
             colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFFFF5722))
         ) {
             Text(
-                if (GlobalAppState.accessibilityMode.value) "Solar Flare Disabled (A11y Mode)" else "Simulate Solar Flare Interference",
+                if (GlobalAppState.accessibilityMode.value) "Solar Flare Disabled (Accessibility Mode)" else "Simulate Solar Flare Interference",
                 color = Color.White
             )
         }        
