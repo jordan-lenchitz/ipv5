@@ -334,14 +334,16 @@ fun App() {
     val drawerScreens = remember {
         mutableStateOf(
             listOf(
-                Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper, Screen.About, Screen.Dev,
-                Screen.Settings, Screen.Admin, Screen.DevOps, Screen.FinOps, Screen.Splunk,
-                Screen.Grafana, Screen.Ansible, Screen.B2BSaaS, Screen.Chaos, Screen.Pizza,
+                Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper,
+                Screen.Admin, Screen.Telemetry, Screen.Grafana,
+                Screen.About, Screen.Dev,
+                Screen.Settings, Screen.DevOps, Screen.FinOps, Screen.Splunk,
+                Screen.Ansible, Screen.B2BSaaS, Screen.Chaos, Screen.Pizza,
                 Screen.HR, Screen.Lawyer, Screen.Marketing, Screen.Coffee,
                 Screen.Weather, Screen.Stock, Screen.Astrology, Screen.History,
                 Screen.Secret, Screen.BugTracker, Screen.Support, Screen.Compliance,
                 Screen.Doc, Screen.Feedback, Screen.Sales, Screen.Infra,
-                Screen.Database, Screen.ApiDocs, Screen.Telemetry,
+                Screen.Database, Screen.ApiDocs,
                 Screen.Void, Screen.QuantumCat
             )
         )
@@ -352,16 +354,20 @@ fun App() {
     }
 
     fun randomizeScreens() {
-        val topList = listOf(Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper, Screen.About, Screen.Dev)
+        val topList = listOf(
+            Screen.WordSearch, Screen.Sudoku, Screen.PacketSweeper,
+            Screen.Admin, Screen.Telemetry, Screen.Grafana,
+            Screen.About, Screen.Dev
+        )
         val bottom2 = listOf(Screen.Void, Screen.QuantumCat)
         val others = listOf(
-            Screen.Settings, Screen.Admin, Screen.DevOps, Screen.FinOps, Screen.Splunk,
-            Screen.Grafana, Screen.Ansible, Screen.B2BSaaS, Screen.Chaos, Screen.Pizza,
+            Screen.Settings, Screen.DevOps, Screen.FinOps, Screen.Splunk,
+            Screen.Ansible, Screen.B2BSaaS, Screen.Chaos, Screen.Pizza,
             Screen.HR, Screen.Lawyer, Screen.Marketing, Screen.Coffee,
             Screen.Weather, Screen.Stock, Screen.Astrology, Screen.History,
             Screen.Secret, Screen.BugTracker, Screen.Support, Screen.Compliance,
             Screen.Doc, Screen.Feedback, Screen.Sales, Screen.Infra,
-            Screen.Database, Screen.ApiDocs, Screen.Telemetry
+            Screen.Database, Screen.ApiDocs
         ).shuffled()
         val combined = topList + others + bottom2
         drawerScreens.value = combined
@@ -407,7 +413,7 @@ fun App() {
                 topBar = {
                     Surface(color = navColor, elevation = AppBarDefaults.TopAppBarElevation) {
                         TopAppBar(
-                            title = { Text("ipv5 ${if(isIpv7) "chaos" else "manager"}", color = navTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            title = { Text(if (isIpv7) "ipv5 chaos" else "ipv5", color = navTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             navigationIcon = {
                                 IconButton(onClick = { scope.launch { scaffoldState.drawerState.open() } }) {
                                     Icon(Icons.Default.Menu, contentDescription = "menu", tint = navTextColor)
@@ -1356,12 +1362,12 @@ fun AboutScreen() {
         Text("About IPv5", style = MaterialTheme.typography.h4, fontFamily = if(isIpv7) FontFamily.Cursive else FontFamily.Default)
         Spacer(Modifier.height(16.dp))
         Text(
-            "IPv5 is the revolutionary networking protocol that skipped the number 4 (well, 4 was taken) and went straight to 5, only to be immediately superseded by the chaos of IPv7.",
+            "IPv5 is the networking protocol nobody asked for. Four was already taken, six felt like showing off, and five sits right in the sweet spot until IPv7 shows up and ruins everything.",
             fontFamily = fontFamily
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Developed by a team of highly caffeinated octopuses, IPv5 uses quantum-entangled MAC addresses and battery-powered port prediction to ensure that your data stays exactly where it was supposed to be (mostly).",
+            "Built by a crew of heavily caffeinated octopuses, IPv5 leans on quantum-entangled MAC addresses and battery-powered port guessing to keep your packets roughly where you meant to send them.",
             fontFamily = fontFamily
         )
         Spacer(Modifier.height(16.dp))
@@ -1379,7 +1385,7 @@ fun AboutScreen() {
             color = if(isIpv7) Color.Yellow else Color.Unspecified
         )
         Text(
-            "In 1966, G. Octo Barnett and his team at MGH Laboratory of Computer Science realized that traditional data structures were too 'logical'. They birthed MUMPS (Massachusetts General Hospital Utility Multi-Programming System). Unlike inferior languages, MUMPS treated 'Globals' (hierarchical disk-based sparse arrays) as the primary deity. These ^Globals allowed doctors to store data in a tree structure so complex that the only way to retrieve it was via a blood sacrifice or a 256-node traversal in a single string-subscripted instruction.",
+            "Back in 1966, G. Octo Barnett and his group at the MGH Laboratory of Computer Science built MUMPS (Massachusetts General Hospital Utility Multi-Programming System). They put disk-based sparse trees called ^Globals right at the center of the language, letting hospital code stash deeply nested records in a single subscripted string.",
             fontFamily = fontFamily,
             style = MaterialTheme.typography.body2
         )
@@ -1392,7 +1398,7 @@ fun AboutScreen() {
             color = if(isIpv7) Color.Yellow else Color.Unspecified
         )
         Text(
-            "By 1969, the standard MUMPS path was deemed too 'public'. Neil Pappalardo and Curt Marble led a strategic retreat into MIIS (Meditech Interpretive Information System). MIIS was optimized to run on the DEC PDP-11, where it didn't just 'run' on the OS—it WAS the OS. It bypassed the concept of files entirely, treating the hard drive platter as one giant, spinning MUMPS global. \n\nTechnically, MIIS introduced the 'Proprietary Truth' constant: while standard MUMPS used 1/0, MIIS used the ASCII 127 (Delete) character for 'True' and an empty string for 'False', ensuring that if your logic was correct, the computer would physically try to delete its own mind.",
+            "By 1969, Neil Pappalardo and Curt Marble spun off into MIIS (Meditech Interpretive Information System) for the DEC PDP-11. MIIS ran straight on the bare hardware and treated the whole disk platter like one giant MUMPS global.\n\nIt also used ASCII 127 (the Delete character) for boolean True and an empty string for False, which meant every true statement looked like the machine was asking to erase itself.",
             fontFamily = fontFamily,
             style = MaterialTheme.typography.body2
         )
@@ -1405,7 +1411,7 @@ fun AboutScreen() {
             color = if(isIpv7) Color.Yellow else Color.Unspecified
         )
         Text(
-            "In 1974, a secret lab in a bunker beneath a Boston hospital attempted to bridge MIIS nodes using 'MIIS-Net'. They discovered that by vibrating the core memory of a PDP-11 at exactly 14.318 MHz, they could transmit three-octet addresses. This was 'IPv5-Alpha'. However, the protocol was so efficient that it began predicting user input before the user had even bought a computer. To prevent a temporal paradox, the project was buried under 5,000 tons of discarded punch cards, only to be rediscovered in 2026 by the Chaos Foundation.",
+            "Legend has it a basement lab in Boston tried linking MIIS boxes over 'MIIS-Net' in 1974 by clocking a PDP-11 at 14.318 MHz and pushing three-octet packets called IPv5-Alpha. The experiment supposedly started guessing keystrokes ahead of time, so somebody buried the tapes under a pile of punch cards until 2026.",
             fontFamily = fontFamily,
             style = MaterialTheme.typography.body2
         )
@@ -1418,7 +1424,7 @@ fun AboutScreen() {
             color = if(isIpv7) Color.Yellow else Color.Unspecified
         )
         Text(
-            "As MIIS aged, it evolved into MAGIC (1982), a language so high-level it required a wizard's permit to compile. Then came NPR (Non-Procedural Representation), where the code was so non-procedural it often refused to execute on Tuesdays unless there was a full moon or a specific brand of pepperoni pizza in the server room.",
+            "MIIS eventually gave way to MAGIC in 1982, and later NPR (Non-Procedural Representation), a report writer with a reputation for working great on Wednesdays and mysteriously sulking on Tuesdays.",
             fontFamily = fontFamily,
             style = MaterialTheme.typography.body2
         )
