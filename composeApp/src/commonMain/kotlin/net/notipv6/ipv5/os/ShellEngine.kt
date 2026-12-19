@@ -5,6 +5,7 @@ import net.notipv6.ipv5.IPv5Address
 import net.notipv6.ipv5.currentTimeMillis
 import net.notipv6.ipv5.getBatteryLevel
 import net.notipv6.ipv5.getDeviceTelemetry
+import net.notipv6.ipv5.getHomeDiskRootPath
 
 enum class EditorMode {
     NANO, VIM, VIEW
@@ -57,7 +58,7 @@ class ShellEngine(
         "rev", "tr", "nano", "edit", "vim", "vi", "view", "sh", "clip", "pbcopy", "clear", "history",
         "env", "export", "unset", "alias", "unalias", "help", "man", "uname",
         "whoami", "hostname", "date", "uptime", "dmesg", "ps", "top", "free",
-        "df", "neofetch", "reboot", "factory-reset", "dig", "nslookup", "ip",
+        "df", "resizefs", "neofetch", "reboot", "factory-reset", "dig", "nslookup", "ip",
         "ifconfig", "ping", "curl", "whois", "traceroute", "ss", "netstat",
         "ipv5", "mumps", "miis", "fortune", "cowsay", "sl", "sudo", "ssh",
         "systemctl", "apt", "crontab", "theme", "fontsize"
@@ -457,6 +458,7 @@ class ShellEngine(
             "top" -> runTop()
             "free" -> runFree()
             "df" -> runDf()
+            "resizefs" -> runResizeFs(args)
             "neofetch" -> runNeofetch()
             "systemctl" -> runSystemctl(args)
             "apt" -> runApt(args)
@@ -877,15 +879,18 @@ class ShellEngine(
     }
 
     private fun runDf(): ShellResult {
-        val usedKb = (vfs.homeUsedBytes() + 1023) / 1024
-        val limitKb = VirtualFs.HOME_LIMIT_BYTES / 1024
-        val pct = ((vfs.homeUsedBytes() * 100) / VirtualFs.HOME_LIMIT_BYTES).coerceIn(0, 100)
+        val usedBytes = vfs.homeUsedBytes()
+        val limitBytes = vfs.homeLimitBytes
+        val usedStr = vfs.formatSize(usedBytes)
+        val limitStr = vfs.formatSize(limitBytes)
+        val availStr = vfs.formatSize((limitBytes - usedBytes).coerceAtLeast(0))
+        val pct = ((usedBytes.toLong() * 100L) / limitBytes.toLong().coerceAtLeast(1L)).toInt().coerceIn(0, 100)
         if (columns < 56) {
             return ShellResult(
                 """
                 FS         USED/SIZE  USE% MOUNT
                 tmpfs      128K/64M     1% /
-                home-store ${usedKb}K/${limitKb}K   ${pct.toString().padStart(3)}% /home
+                home-store ${"$usedStr/$limitStr".padEnd(10)} ${pct.toString().padStart(3)}% /home
                 mumps-tree ${vfs.mumpsGlobals.size}K/55M     1% ^GLOBAL
                 /dev/ipv5  5.8E/5.5E  105% /dev/ipv5
                 """.trimIndent() + "\n"
@@ -895,11 +900,48 @@ class ShellEngine(
             """
             Filesystem     Size   Used   Avail  Use%  Mounted on
             tmpfs          64M    128K   63M     1%   /
-            home-store     ${limitKb}K   ${usedKb}K    ${(limitKb - usedKb).coerceAtLeast(0)}K    ${pct}%   /home
+            home-store     ${limitStr.padEnd(6)} ${usedStr.padEnd(6)} ${availStr.padEnd(6)} ${pct.toString().padStart(3)}%   /home
             mumps-tree     55M    ${vfs.mumpsGlobals.size}K    55M     1%   ^GLOBAL
             /dev/ipv5      5.5E   5.8E   -0.3E 105%   /dev/ipv5
             """.trimIndent() + "\n"
         )
+    }
+
+    private fun runResizeFs(args: List<String>): ShellResult {
+        val usedBytes = vfs.homeUsedBytes()
+        val minStr = vfs.formatSize(VirtualFs.MIN_HOME_LIMIT_BYTES)
+        val maxStr = vfs.formatSize(VirtualFs.MAX_HOME_LIMIT_BYTES)
+        if (args.isEmpty()) {
+            return ShellResult(
+                """
+                /home quota : ${vfs.formatSize(vfs.homeLimitBytes)} (${vfs.formatSize(usedBytes)} used)
+                allowed     : $minStr .. $maxStr
+                host path   : ${getHomeDiskRootPath()}
+                usage       : resizefs <size>  (e.g. resizefs 4M, resizefs 64M)
+                """.trimIndent() + "\n"
+            )
+        }
+        val raw = args[0].trim().uppercase()
+        val bytesLong: Long = when {
+            raw.endsWith("MB") -> raw.dropLast(2).toLongOrNull()?.let { it * 1024L * 1024L } ?: -1L
+            raw.endsWith("M") -> raw.dropLast(1).toLongOrNull()?.let { it * 1024L * 1024L } ?: -1L
+            raw.endsWith("KB") -> raw.dropLast(2).toLongOrNull()?.let { it * 1024L } ?: -1L
+            raw.endsWith("K") -> raw.dropLast(1).toLongOrNull()?.let { it * 1024L } ?: -1L
+            else -> -1L
+        }
+        if (bytesLong <= 0L) {
+            return ShellResult("resizefs: invalid size '${args[0]}' (use K or M suffix, e.g. 512K, 8M, 64M)\n", 1)
+        }
+        if (bytesLong < VirtualFs.MIN_HOME_LIMIT_BYTES.toLong() || bytesLong > VirtualFs.MAX_HOME_LIMIT_BYTES.toLong()) {
+            return ShellResult("resizefs: size must be between $minStr and $maxStr\n", 1)
+        }
+        val bytes = bytesLong.toInt()
+        if (bytes < usedBytes) {
+            return ShellResult("resizefs: cannot shrink below current /home usage (${vfs.formatSize(usedBytes)})\n", 1)
+        }
+        vfs.homeLimitBytes = bytes
+        vfs.persistState()
+        return ShellResult("Resized /home quota to ${vfs.formatSize(bytes)} (backed by ${getHomeDiskRootPath()}).\n")
     }
 
     private fun runNeofetch(): ShellResult {
@@ -1133,7 +1175,7 @@ class ShellEngine(
         val mumps = listOf("mumps", "miis")
         val sys = listOf(
             "uname", "whoami", "uptime", "date", "dmesg", "ps", "top",
-            "free", "df", "neofetch", "systemctl", "apt", "ssh", "crontab",
+            "free", "df", "resizefs", "neofetch", "systemctl", "apt", "ssh", "crontab",
             "sudo", "man", "fortune", "cowsay", "sl", "env", "export",
             "alias", "history", "theme", "fontsize", "clear", "reboot"
         )

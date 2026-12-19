@@ -171,12 +171,18 @@ object NetCommands {
             val responses = coroutineScope {
                 typesToFetch.map { t -> async { queryDoh(endpoint, domain, t) } }.map { it.await() }
             }
+            val seen = mutableSetOf<Triple<String, String, String>>()
             responses.forEach { resp ->
                 if (resp.error != null) {
                     netError = resp.error
                 } else {
                     if (resp.status != 0 && realAnswers.isEmpty()) dnsStatus = resp.status
-                    realAnswers.addAll(resp.answers)
+                    for (ans in resp.answers) {
+                        val key = Triple(ans.name.trimEnd('.').lowercase(), ans.type, ans.data.trimEnd('.').lowercase())
+                        if (seen.add(key)) {
+                            realAnswers.add(ans)
+                        }
+                    }
                 }
             }
             if (realAnswers.isNotEmpty()) dnsStatus = 0
@@ -251,6 +257,7 @@ object NetCommands {
         val v5Addr = deterministicIPv5(domain)
         val v5Str = hostRecords.firstOrNull { it.type == "AAA" }?.data ?: v5Addr.octets.joinToString(".")
 
+        val cnameChain = mutableListOf<DnsRecord>()
         val v4List = mutableListOf<String>()
         val v6List = mutableListOf<String>()
         var err: String? = null
@@ -265,9 +272,18 @@ object NetCommands {
                 a.await() to aaaa.await()
             }
             if (r4.error != null && r6.error != null) err = r4.error
-            v4List.addAll(r4.answers.filter { it.type == "A" }.map { it.data })
-            v6List.addAll(r6.answers.filter { it.type == "AAAA" }.map { it.data })
+            val seenCnames = mutableSetOf<Pair<String, String>>()
+            for (rec in r4.answers + r6.answers) {
+                if (rec.type == "CNAME") {
+                    val key = rec.name.trimEnd('.').lowercase() to rec.data.trimEnd('.').lowercase()
+                    if (seenCnames.add(key)) cnameChain.add(rec)
+                }
+            }
+            v4List.addAll(r4.answers.filter { it.type == "A" }.map { it.data }.distinct())
+            v6List.addAll(r6.answers.filter { it.type == "AAAA" }.map { it.data }.distinct())
         }
+
+        val canonicalName = cnameChain.lastOrNull()?.data?.trimEnd('.') ?: domain
 
         return buildString {
             appendLine("Server:\t\t$cfgServer")
@@ -278,10 +294,13 @@ object NetCommands {
             } else {
                 appendLine("Non-authoritative answer:")
             }
-            appendLine("Name:\t$domain")
+            for (c in cnameChain) {
+                appendLine("${c.name.trimEnd('.')}\tcanonical name = ${c.data}")
+            }
+            appendLine("Name:\t$canonicalName")
             if (err != null) {
                 appendLine("IPv4/6:\t(unreachable: $err)")
-            } else if (v4List.isEmpty() && v6List.isEmpty()) {
+            } else if (v4List.isEmpty() && v6List.isEmpty() && cnameChain.isEmpty()) {
                 appendLine("IPv4/6:\t(NXDOMAIN on legacy internet)")
             } else {
                 v4List.forEach { appendLine("Address (v4): $it") }

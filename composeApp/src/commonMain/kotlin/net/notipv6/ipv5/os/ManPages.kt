@@ -544,7 +544,16 @@ object ManPages {
             summary = "report filesystem disk space usage",
             synopsis = listOf("df"),
             description = "Shows usage for tmpfs (/), persistent /home store, MUMPS ^GLOBAL tree, and the slightly overfull /dev/ipv5.",
-            seeAlso = listOf("free(1)", "ls(1)")
+            seeAlso = listOf("resizefs(8)", "free(1)", "ls(1)")
+        ),
+        ManEntry(
+            name = "resizefs",
+            section = "8",
+            summary = "resize persistent /home quota and show host backing path",
+            synopsis = listOf("resizefs", "resizefs <256K..64M>"),
+            description = "Displays or adjusts the persistent /home filesystem quota (default 512K, up to 64M). Files in /home are stored as real files on host storage so you can inspect them from a file explorer. Refuses to shrink below current usage.",
+            examples = listOf("resizefs", "resizefs 4M", "resizefs 64M", "resizefs 512K"),
+            seeAlso = listOf("df(1)", "factory-reset(8)")
         ),
         ManEntry(
             name = "neofetch",

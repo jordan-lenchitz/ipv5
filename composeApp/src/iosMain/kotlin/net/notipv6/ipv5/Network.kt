@@ -158,6 +158,117 @@ actual fun saveOsStorage(key: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalForeignApi::class)
+private fun iosHomeDiskRoot(): String? {
+    val dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
+    val base = dirs.firstOrNull() as? String ?: return null
+    return "$base/home"
+}
+
+private fun sanitizeRelPath(relPath: String): String? {
+    val clean = relPath.trimStart('/')
+    if (clean.isEmpty() || clean.split('/').any { it == ".." || it == "." || it.isEmpty() }) return null
+    return clean
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun getHomeDiskRootPath(): String {
+    return iosHomeDiskRoot() ?: "(unavailable)"
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun loadHomeDiskEntries(): List<DiskHomeEntry>? {
+    val root = iosHomeDiskRoot() ?: return null
+    val fm = NSFileManager.defaultManager
+    memScoped {
+        val isDir = alloc<BooleanVar>()
+        val exists = fm.fileExistsAtPath(root, isDirectory = isDir.ptr)
+        if (!exists || !isDir.value) return null
+    }
+    val out = mutableListOf<DiskHomeEntry>()
+    fun walk(dirPath: String, prefix: String) {
+        val names = (fm.contentsOfDirectoryAtPath(dirPath, error = null) as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?.sorted() ?: return
+        for (name in names) {
+            val full = "$dirPath/$name"
+            val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+            val childIsDir = memScoped {
+                val flag = alloc<BooleanVar>()
+                fm.fileExistsAtPath(full, isDirectory = flag.ptr)
+                flag.value
+            }
+            if (childIsDir) {
+                out.add(DiskHomeEntry(relPath = rel, isDir = true))
+                walk(full, rel)
+            } else {
+                val text = try {
+                    NSString.stringWithContentsOfFile(full, encoding = NSUTF8StringEncoding, error = null) ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                out.add(DiskHomeEntry(relPath = rel, isDir = false, content = text))
+            }
+        }
+    }
+    walk(root, "")
+    return out
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun writeHomeDiskFile(relPath: String, content: String): Boolean {
+    val root = iosHomeDiskRoot() ?: return false
+    val clean = sanitizeRelPath(relPath) ?: return false
+    val full = "$root/$clean"
+    val parent = full.substringBeforeLast('/')
+    val fm = NSFileManager.defaultManager
+    return try {
+        fm.createDirectoryAtPath(parent, withIntermediateDirectories = true, attributes = null, error = null)
+        NSString.create(string = content).writeToFile(full, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    } catch (_: Exception) {
+        false
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun mkdirHomeDisk(relPath: String): Boolean {
+    val root = iosHomeDiskRoot() ?: return false
+    val clean = sanitizeRelPath(relPath) ?: return false
+    val fm = NSFileManager.defaultManager
+    return try {
+        fm.createDirectoryAtPath("$root/$clean", withIntermediateDirectories = true, attributes = null, error = null)
+    } catch (_: Exception) {
+        false
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun deleteHomeDiskPath(relPath: String): Boolean {
+    val root = iosHomeDiskRoot() ?: return false
+    val clean = sanitizeRelPath(relPath) ?: return false
+    val fm = NSFileManager.defaultManager
+    val full = "$root/$clean"
+    return try {
+        if (!fm.fileExistsAtPath(full)) true else fm.removeItemAtPath(full, error = null)
+    } catch (_: Exception) {
+        false
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun clearHomeDisk(): Boolean {
+    val root = iosHomeDiskRoot() ?: return false
+    val fm = NSFileManager.defaultManager
+    return try {
+        if (fm.fileExistsAtPath(root)) {
+            fm.removeItemAtPath(root, error = null)
+        }
+        fm.createDirectoryAtPath(root, withIntermediateDirectories = true, attributes = null, error = null)
+    } catch (_: Exception) {
+        false
+    }
+}
+
 actual fun currentTimeMillis(): Long = (NSDate().timeIntervalSince1970 * 1000).toLong()
 
 actual fun exitApp() {

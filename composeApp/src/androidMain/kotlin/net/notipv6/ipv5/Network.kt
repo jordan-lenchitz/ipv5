@@ -247,6 +247,116 @@ actual fun saveOsStorage(key: String, value: String) {
     }
 }
 
+private fun androidHomeDiskRoot(): File? {
+    val ctx = androidAppContext ?: return null
+    val ext = try {
+        ctx.getExternalFilesDir("home")
+    } catch (_: Exception) {
+        null
+    }
+    return ext ?: File(ctx.filesDir, "ipv5_home")
+}
+
+private fun resolveAndroidHomeFile(relPath: String): File? {
+    val root = androidHomeDiskRoot() ?: return null
+    val clean = relPath.trimStart('/')
+    if (clean.isEmpty() || clean.split('/').any { it == ".." || it == "." }) return null
+    val target = File(root, clean)
+    return try {
+        val rootCanon = root.canonicalPath
+        val targetCanon = target.canonicalPath
+        if (targetCanon == rootCanon || targetCanon.startsWith(rootCanon + File.separator)) {
+            target
+        } else {
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+actual fun getHomeDiskRootPath(): String {
+    return androidHomeDiskRoot()?.absolutePath ?: "(unavailable)"
+}
+
+actual fun loadHomeDiskEntries(): List<DiskHomeEntry>? {
+    val root = androidHomeDiskRoot() ?: return null
+    if (!root.exists() || !root.isDirectory) return null
+    val out = mutableListOf<DiskHomeEntry>()
+    fun walk(dir: File, prefix: String) {
+        val children = dir.listFiles()?.sortedBy { it.name } ?: return
+        for (child in children) {
+            if (child.name.endsWith(".ipv5tmp")) continue
+            val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+            if (child.isDirectory) {
+                out.add(DiskHomeEntry(relPath = rel, isDir = true))
+                walk(child, rel)
+            } else if (child.isFile) {
+                val text = try {
+                    child.readText(Charsets.UTF_8)
+                } catch (_: Exception) {
+                    ""
+                }
+                out.add(DiskHomeEntry(relPath = rel, isDir = false, content = text))
+            }
+        }
+    }
+    walk(root, "")
+    return out
+}
+
+actual fun writeHomeDiskFile(relPath: String, content: String): Boolean {
+    return try {
+        val root = androidHomeDiskRoot() ?: return false
+        if (!root.exists()) root.mkdirs()
+        val f = resolveAndroidHomeFile(relPath) ?: return false
+        f.parentFile?.mkdirs()
+        val tmp = File(f.parentFile, "${f.name}.ipv5tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(f)) {
+            f.writeText(content, Charsets.UTF_8)
+            tmp.delete()
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+actual fun mkdirHomeDisk(relPath: String): Boolean {
+    return try {
+        val root = androidHomeDiskRoot() ?: return false
+        if (!root.exists()) root.mkdirs()
+        val dir = resolveAndroidHomeFile(relPath) ?: return false
+        dir.mkdirs() || dir.isDirectory
+    } catch (_: Exception) {
+        false
+    }
+}
+
+actual fun deleteHomeDiskPath(relPath: String): Boolean {
+    return try {
+        val target = resolveAndroidHomeFile(relPath) ?: return false
+        if (!target.exists()) true else target.deleteRecursively()
+    } catch (_: Exception) {
+        false
+    }
+}
+
+actual fun clearHomeDisk(): Boolean {
+    return try {
+        val root = androidHomeDiskRoot() ?: return false
+        if (root.exists()) {
+            root.listFiles()?.forEach { it.deleteRecursively() }
+        } else {
+            root.mkdirs()
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
 actual fun currentTimeMillis(): Long = System.currentTimeMillis()
 
 actual fun exitApp() {

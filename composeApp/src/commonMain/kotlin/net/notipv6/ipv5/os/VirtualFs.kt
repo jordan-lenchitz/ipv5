@@ -3,11 +3,16 @@ package net.notipv6.ipv5.os
 import net.notipv6.ipv5.IPv5Address
 import net.notipv6.ipv5.IPv5Lore
 import net.notipv6.ipv5.LiveSensorReadings
+import net.notipv6.ipv5.clearHomeDisk
 import net.notipv6.ipv5.currentTimeMillis
+import net.notipv6.ipv5.deleteHomeDiskPath
 import net.notipv6.ipv5.getBatteryLevel
 import net.notipv6.ipv5.getDeviceTelemetry
+import net.notipv6.ipv5.loadHomeDiskEntries
 import net.notipv6.ipv5.loadOsStorage
+import net.notipv6.ipv5.mkdirHomeDisk
 import net.notipv6.ipv5.saveOsStorage
+import net.notipv6.ipv5.writeHomeDiskFile
 import kotlin.math.roundToInt
 
 sealed class FsNode {
@@ -39,7 +44,9 @@ class VirtualFs(
     private val ipv5AddressProvider: () -> IPv5Address
 ) {
     companion object {
-        const val HOME_LIMIT_BYTES = 512 * 1024
+        const val DEFAULT_HOME_LIMIT_BYTES = 512 * 1024
+        const val MIN_HOME_LIMIT_BYTES = 256 * 1024
+        const val MAX_HOME_LIMIT_BYTES = 64 * 1024 * 1024
         private const val STORAGE_KEY = "state_v1"
     }
 
@@ -47,6 +54,7 @@ class VirtualFs(
     val mumpsGlobals: MutableMap<String, String> = linkedMapOf()
     var savedTheme: String = "green"
     var savedFontSize: Int = 13
+    var homeLimitBytes: Int = DEFAULT_HOME_LIMIT_BYTES
 
     init {
         buildBaseTree()
@@ -201,9 +209,9 @@ class VirtualFs(
         listOf(
             "ls", "cd", "pwd", "cat", "touch", "mkdir", "rm", "cp", "mv",
             "echo", "head", "tail", "wc", "grep", "find", "tree", "sort",
-            "uniq", "rev", "tr", "nano", "edit", "sh", "clip", "dig",
+            "uniq", "rev", "tr", "nano", "edit", "vim", "vi", "view", "sh", "clip", "dig",
             "nslookup", "ping", "curl", "whois", "ip", "ifconfig", "traceroute",
-            "ss", "netstat", "ps", "top", "free", "df", "uname", "uptime",
+            "ss", "netstat", "ps", "top", "free", "df", "resizefs", "uname", "uptime",
             "dmesg", "neofetch", "mumps", "miis", "man", "fortune", "cowsay",
             "sl", "sudo", "ssh", "systemctl", "apt", "crontab", "chmod",
             "theme", "fontsize"
@@ -466,8 +474,8 @@ class VirtualFs(
         if (absPath.startsWith("/home/") || absPath == "/home") {
             val oldSize = (existing as? FsNode.File)?.content?.length ?: 0
             val projected = homeUsedBytes() - oldSize + newText.length
-            if (projected > HOME_LIMIT_BYTES) {
-                return Result.failure(IllegalStateException("No space left on /home (limit ${HOME_LIMIT_BYTES / 1024}KB)"))
+            if (projected > homeLimitBytes) {
+                return Result.failure(IllegalStateException("No space left on /home (limit ${formatSize(homeLimitBytes)}; use 'resizefs' to expand)"))
             }
         }
 
@@ -477,7 +485,9 @@ class VirtualFs(
         } else {
             parent.children[name] = FsNode.File(content = newText)
         }
-        if (absPath.startsWith("/home/")) persistState()
+        if (absPath.startsWith("/home/")) {
+            writeHomeDiskFile(absPath.removePrefix("/home/"), newText)
+        }
         return Result.success(Unit)
     }
 
@@ -485,7 +495,6 @@ class VirtualFs(
         val existing = resolve(absPath)
         if (existing != null) {
             existing.mtimeMs = currentTimeMillis()
-            if (absPath.startsWith("/home/")) persistState()
             return Result.success(Unit)
         }
         return writeFile(absPath, "", append = false)
@@ -498,13 +507,13 @@ class VirtualFs(
         }
         if (parents) {
             ensureDir(absPath)
-            if (absPath.startsWith("/home/")) persistState()
+            if (absPath.startsWith("/home/")) mkdirHomeDisk(absPath.removePrefix("/home/"))
             return Result.success(Unit)
         }
         val (parent, name) = resolveParent(absPath)
             ?: return Result.failure(IllegalArgumentException("$absPath: No such file or directory"))
         parent.children[name] = FsNode.Dir()
-        if (absPath.startsWith("/home/")) persistState()
+        if (absPath.startsWith("/home/")) mkdirHomeDisk(absPath.removePrefix("/home/"))
         return Result.success(Unit)
     }
 
@@ -523,7 +532,7 @@ class VirtualFs(
             return Result.failure(IllegalArgumentException("$absPath: Is a directory (use -r)"))
         }
         parent.children.remove(name)
-        if (absPath.startsWith("/home/")) persistState()
+        if (absPath.startsWith("/home/")) deleteHomeDiskPath(absPath.removePrefix("/home/"))
         return Result.success(Unit)
     }
 
@@ -582,7 +591,12 @@ class VirtualFs(
         srcParent.children.remove(srcName)
         dstParent.children[dstName] = srcNode
         srcNode.mtimeMs = currentTimeMillis()
-        if (srcPath.startsWith("/home/") || finalDst.startsWith("/home/")) persistState()
+        if (srcPath.startsWith("/home/")) {
+            deleteHomeDiskPath(srcPath.removePrefix("/home/"))
+        }
+        if (finalDst.startsWith("/home/")) {
+            syncHomeNodeToDisk(finalDst, srcNode)
+        }
         return Result.success(Unit)
     }
 
@@ -601,7 +615,6 @@ class VirtualFs(
                 "${if (v and 4 != 0) 'r' else '-'}${if (v and 2 != 0) 'w' else '-'}${if (v and 1 != 0) 'x' else '-'}"
             }.joinToString("")
             node.perms = prefix + rwx
-            if (absPath.startsWith("/home/")) persistState()
             val note = when (octal) {
                 "777" -> "bold choice."
                 "555" -> "blessed IPv5 permissions applied."
@@ -630,38 +643,55 @@ class VirtualFs(
     }
 
     fun resetHome() {
+        clearHomeDisk()
         seedDefaultHome()
+        syncEntireHomeToDisk()
         mumpsGlobals.clear()
         savedTheme = "green"
         savedFontSize = 13
+        homeLimitBytes = DEFAULT_HOME_LIMIT_BYTES
         persistState()
+    }
+
+    fun formatSize(bytes: Int): String {
+        return when {
+            bytes >= 1024 * 1024 && bytes % (1024 * 1024) == 0 -> "${bytes / (1024 * 1024)}M"
+            bytes >= 1024 * 1024 -> {
+                val tenths = ((bytes.toLong() * 10L) / (1024L * 1024L)).toInt()
+                "${tenths / 10}.${tenths % 10}M"
+            }
+            else -> "${(bytes + 1023) / 1024}K"
+        }
+    }
+
+    private fun syncHomeNodeToDisk(absPath: String, node: FsNode) {
+        if (!absPath.startsWith("/home/")) return
+        val rel = absPath.removePrefix("/home/")
+        when (node) {
+            is FsNode.File -> writeHomeDiskFile(rel, node.content)
+            is FsNode.Dir -> {
+                mkdirHomeDisk(rel)
+                for ((childName, child) in node.children) {
+                    syncHomeNodeToDisk("$absPath/$childName", child)
+                }
+            }
+            is FsNode.DynamicFile -> Unit
+        }
+    }
+
+    private fun syncEntireHomeToDisk() {
+        val home = resolve("/home") as? FsNode.Dir ?: return
+        for ((name, node) in home.children) {
+            syncHomeNodeToDisk("/home/$name", node)
+        }
     }
 
     fun persistState() {
         val sb = StringBuilder()
-        sb.appendLine("HOME_SAVED")
+        sb.appendLine("HOME_DISK_V2")
         sb.appendLine("META\ttheme\t${escape(savedTheme)}")
         sb.appendLine("META\tfontsize\t$savedFontSize")
-
-        val home = resolve("/home") as? FsNode.Dir
-        if (home != null) {
-            fun walk(dir: FsNode.Dir, path: String) {
-                for ((name, node) in dir.children) {
-                    val childPath = "$path/$name"
-                    when (node) {
-                        is FsNode.Dir -> {
-                            sb.appendLine("DIR\t${escape(childPath)}")
-                            walk(node, childPath)
-                        }
-                        is FsNode.File -> {
-                            sb.appendLine("FILE\t${escape(childPath)}\t${escape(node.perms)}\t${escape(node.content)}")
-                        }
-                        is FsNode.DynamicFile -> Unit
-                    }
-                }
-            }
-            walk(home, "/home")
-        }
+        sb.appendLine("META\thome_limit_kb\t${homeLimitBytes / 1024}")
 
         for ((k, v) in mumpsGlobals) {
             sb.appendLine("GLOBAL\t${escape(k)}\t${escape(v)}")
@@ -671,38 +701,71 @@ class VirtualFs(
     }
 
     private fun loadPersistentState() {
-        val raw = loadOsStorage(STORAGE_KEY) ?: return
-        if (raw.isBlank()) return
-        val lines = raw.lines()
-        val hasHomeState = lines.any { it == "HOME_SAVED" || it.startsWith("FILE\t") || it.startsWith("DIR\t") }
-        if (hasHomeState) {
-            (resolve("/home") as? FsNode.Dir)?.children?.clear()
+        val raw = loadOsStorage(STORAGE_KEY)
+        val legacyDirs = mutableListOf<String>()
+        val legacyFiles = mutableListOf<Triple<String, String, String>>()
+        var hasLegacyHome = false
+
+        if (!raw.isNullOrBlank()) {
+            val lines = raw.lines()
+            hasLegacyHome = lines.any { it == "HOME_SAVED" || it.startsWith("FILE\t") || it.startsWith("DIR\t") }
+            for (line in lines) {
+                if (line.isBlank()) continue
+                val parts = line.split('\t')
+                when (parts.firstOrNull()) {
+                    "META" -> if (parts.size >= 3) {
+                        when (parts[1]) {
+                            "theme" -> savedTheme = unescape(parts[2])
+                            "fontsize" -> savedFontSize = parts[2].toIntOrNull()?.coerceIn(10, 20) ?: 13
+                            "home_limit_kb" -> {
+                                val kb = parts[2].toIntOrNull()
+                                if (kb != null) {
+                                    homeLimitBytes = (kb * 1024).coerceIn(MIN_HOME_LIMIT_BYTES, MAX_HOME_LIMIT_BYTES)
+                                }
+                            }
+                        }
+                    }
+                    "DIR" -> if (parts.size >= 2) {
+                        val path = unescape(parts[1])
+                        if (path.startsWith("/home/")) legacyDirs.add(path)
+                    }
+                    "FILE" -> if (parts.size >= 4) {
+                        val path = unescape(parts[1])
+                        val perms = unescape(parts[2])
+                        val content = unescape(parts[3])
+                        if (path.startsWith("/home/")) {
+                            legacyFiles.add(Triple(path, perms, content))
+                        }
+                    }
+                    "GLOBAL" -> if (parts.size >= 3) {
+                        mumpsGlobals[unescape(parts[1])] = unescape(parts[2])
+                    }
+                }
+            }
         }
-        for (line in lines) {
-            if (line.isBlank()) continue
-            val parts = line.split('\t')
-            when (parts.firstOrNull()) {
-                "META" -> if (parts.size >= 3) {
-                    when (parts[1]) {
-                        "theme" -> savedTheme = unescape(parts[2])
-                        "fontsize" -> savedFontSize = parts[2].toIntOrNull()?.coerceIn(10, 20) ?: 13
-                    }
+
+        val diskEntries = loadHomeDiskEntries()
+        if (diskEntries != null) {
+            (resolve("/home") as? FsNode.Dir)?.children?.clear()
+            for (entry in diskEntries) {
+                val abs = "/home/${entry.relPath}"
+                if (entry.isDir) {
+                    ensureDir(abs)
+                } else {
+                    putFile(abs, entry.content)
                 }
-                "DIR" -> if (parts.size >= 2) {
-                    val path = unescape(parts[1])
-                    if (path.startsWith("/home/")) ensureDir(path)
-                }
-                "FILE" -> if (parts.size >= 4) {
-                    val path = unescape(parts[1])
-                    val perms = unescape(parts[2])
-                    val content = unescape(parts[3])
-                    if (path.startsWith("/home/")) {
-                        putFile(path, content, perms = perms)
-                    }
-                }
-                "GLOBAL" -> if (parts.size >= 3) {
-                    mumpsGlobals[unescape(parts[1])] = unescape(parts[2])
-                }
+            }
+        } else {
+            // First launch with real-file /home backing: migrate legacy snapshot or flush defaults to disk
+            if (hasLegacyHome) {
+                (resolve("/home") as? FsNode.Dir)?.children?.clear()
+                for (d in legacyDirs) ensureDir(d)
+                for ((p, perms, content) in legacyFiles) putFile(p, content, perms = perms)
+            }
+            clearHomeDisk()
+            syncEntireHomeToDisk()
+            if (hasLegacyHome) {
+                persistState()
             }
         }
     }

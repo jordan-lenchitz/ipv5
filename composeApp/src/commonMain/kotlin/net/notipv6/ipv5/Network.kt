@@ -54,8 +54,20 @@ expect suspend fun httpRequest(
     maxBytes: Int = 65536
 ): HttpResult
 expect fun getLocalNetworkInterfaces(): List<LocalNetInterface>
+data class DiskHomeEntry(
+    val relPath: String,
+    val isDir: Boolean,
+    val content: String = ""
+)
+
 expect fun loadOsStorage(key: String): String?
 expect fun saveOsStorage(key: String, value: String)
+expect fun getHomeDiskRootPath(): String
+expect fun loadHomeDiskEntries(): List<DiskHomeEntry>?
+expect fun writeHomeDiskFile(relPath: String, content: String): Boolean
+expect fun mkdirHomeDisk(relPath: String): Boolean
+expect fun deleteHomeDiskPath(relPath: String): Boolean
+expect fun clearHomeDisk(): Boolean
 expect fun currentTimeMillis(): Long
 expect fun exitApp()
 expect fun getBatteryLevel(): Int?
