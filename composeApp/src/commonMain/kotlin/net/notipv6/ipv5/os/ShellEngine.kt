@@ -6,12 +6,17 @@ import net.notipv6.ipv5.currentTimeMillis
 import net.notipv6.ipv5.getBatteryLevel
 import net.notipv6.ipv5.getDeviceTelemetry
 
+enum class EditorMode {
+    NANO, VIM, VIEW
+}
+
 data class ShellResult(
     val output: String = "",
     val exitCode: Int = 0,
     val clearScreen: Boolean = false,
     val triggerReboot: Boolean = false,
     val openEditorPath: String? = null,
+    val openEditorMode: EditorMode = EditorMode.NANO,
     val copyToClipboard: String? = null
 )
 
@@ -49,7 +54,7 @@ class ShellEngine(
     private val allCommands = listOf(
         "ls", "cd", "pwd", "cat", "touch", "mkdir", "rm", "cp", "mv", "chmod",
         "echo", "head", "tail", "wc", "grep", "find", "tree", "sort", "uniq",
-        "rev", "tr", "nano", "edit", "sh", "clip", "pbcopy", "clear", "history",
+        "rev", "tr", "nano", "edit", "vim", "vi", "view", "sh", "clip", "pbcopy", "clear", "history",
         "env", "export", "unset", "alias", "unalias", "help", "man", "uname",
         "whoami", "hostname", "date", "uptime", "dmesg", "ps", "top", "free",
         "df", "neofetch", "reboot", "factory-reset", "dig", "nslookup", "ip",
@@ -114,6 +119,7 @@ class ShellEngine(
         var clearFlag = false
         var rebootFlag = false
         var editorPath: String? = null
+        var editorMode: EditorMode = EditorMode.NANO
         var clipText: String? = null
 
         for ((opBefore, stmt) in statements) {
@@ -123,7 +129,10 @@ class ShellEngine(
             lastExit = res.exitCode
             if (res.clearScreen) clearFlag = true
             if (res.triggerReboot) rebootFlag = true
-            if (res.openEditorPath != null) editorPath = res.openEditorPath
+            if (res.openEditorPath != null) {
+                editorPath = res.openEditorPath
+                editorMode = res.openEditorMode
+            }
             if (res.copyToClipboard != null) clipText = res.copyToClipboard
         }
 
@@ -133,6 +142,7 @@ class ShellEngine(
             clearScreen = clearFlag,
             triggerReboot = rebootFlag,
             openEditorPath = editorPath,
+            openEditorMode = editorMode,
             copyToClipboard = clipText
         )
     }
@@ -331,7 +341,25 @@ class ShellEngine(
                 if (abs.startsWith("/proc/")) {
                     return ShellResult("$cmd: cannot edit procfs file $abs\n", 1)
                 }
-                ShellResult(openEditorPath = abs)
+                ShellResult(openEditorPath = abs, openEditorMode = EditorMode.NANO)
+            }
+            "vim", "vi", "view" -> {
+                val mode = if (cmd == "view") EditorMode.VIEW else EditorMode.VIM
+                val target = args.firstOrNull { !it.startsWith("-") }
+                if (target == null) {
+                    if (mode == EditorMode.VIEW) {
+                        return ShellResult("usage: view <file>\n", 1)
+                    }
+                    return ShellResult(openEditorPath = "[No Name]", openEditorMode = EditorMode.VIM)
+                }
+                val abs = vfs.normalizePath(cwd, target)
+                val existing = vfs.resolve(abs)
+                if (existing is FsNode.Dir) {
+                    return ShellResult("$cmd: $target is a directory\n", 1)
+                }
+                val isReadOnlyFlag = args.any { it == "-R" }
+                val finalMode = if (isReadOnlyFlag) EditorMode.VIEW else mode
+                ShellResult(openEditorPath = abs, openEditorMode = finalMode)
             }
             "sh" -> {
                 val target = args.firstOrNull() ?: return ShellResult("usage: sh <script>\n", 1)
@@ -448,7 +476,7 @@ class ShellEngine(
                 ShellResult(renderFiveLeggedCow(msg.ifEmpty { "moo in 5 octets" }))
             }
             "sl" -> ShellResult(renderPacketTrain())
-            "man" -> ShellResult(renderMan(args.firstOrNull()))
+            "man" -> ShellResult(ManPages.render(args, columns))
             "help" -> ShellResult(renderHelp(args.firstOrNull()))
             "theme" -> {
                 val valid = listOf("green", "amber", "ice", "chaos")
@@ -1089,81 +1117,14 @@ class ShellEngine(
         """.trimIndent() + "\n"
     }
 
-    private fun renderMan(topic: String?): String {
-        return when (topic?.lowercase()) {
-            null -> "What manual page do you want?\nTry: man ipv5, man dig, man mumps, man ip\n"
-            "ipv5" -> """
-                IPV5(5)                 IPv5 OS Manual                 IPV5(5)
-
-                NAME
-                    ipv5 - five-octet addressing and chaotic routing
-
-                SYNOPSIS
-                    dig <domain> [+short] [+quantum]
-                    ip [a|r|neigh]
-                    cat /dev/ipv5
-
-                FILES
-                    /etc/hosts         local overrides (v4, v6, and v5)
-                    /etc/resolv.conf   DoH upstream (1.1.1.1.1 or 8.8.8.8.8)
-                    /etc/ipv5/.errata  old lab sheet
-
-                SEE ALSO
-                    mumps(1), dig(1), nslookup(1)
-            """.trimIndent() + "\n"
-            "dig" -> """
-                DIG(1)                  IPv5 OS Manual                  DIG(1)
-
-                NAME
-                    dig - real DNS-over-HTTPS lookup with IPv5 AAA synthesis
-
-                SYNOPSIS
-                    dig [@server] <domain> [A|AAAA|AAA|MX|TXT|NS|ANY] [+short] [+quantum]
-
-                NOTES
-                    Checks /etc/hosts first, then queries real DoH over HTTPS.
-                    AAA records are deterministically hashed from the hostname
-                    unless +quantum is supplied.
-            """.trimIndent() + "\n"
-            "mumps", "miis" -> """
-                MUMPS(1)                IPv5 OS Manual                MUMPS(1)
-
-                NAME
-                    mumps, miis - sparse global tree interpreter
-
-                SYNOPSIS
-                    mumps '<one-liner>'
-                    mumps <file.m>
-                    mumps
-
-                COMMANDS
-                    S (SET), W (WRITE), K (KILL), ZW (ZWRITE), F (FOR),
-                    I (IF), E (ELSE), H (HALT), XEC, VIB, GLO, SMR
-
-                NOTES
-                    Globals prefixed with ^ persist across app restarts.
-                    Math runs strictly left to right: 1+2*3 is 9.
-            """.trimIndent() + "\n"
-            "ip", "ifconfig" -> """
-                IP(8)                   IPv5 OS Manual                   IP(8)
-
-                NAME
-                    ip - show real device interfaces, emitted IPs, and eth5
-
-                SYNOPSIS
-                    ip a | ip r | ip neigh
-            """.trimIndent() + "\n"
-            else -> "No manual entry for $topic. Try checking /etc/ipv5 or running help.\n"
-        }
-    }
-
     private fun renderHelp(topic: String?): String {
-        if (topic != null) return renderMan(topic)
+        if (topic != null) return ManPages.render(listOf(topic), columns)
         val w = (columns - 2).coerceAtLeast(28)
         val files = listOf(
             "ls", "cd", "pwd", "cat", "touch", "mkdir", "rm", "cp", "mv",
             "chmod", "echo", "head", "tail", "wc", "grep", "find", "tree",
-            "sort", "uniq", "rev", "tr", "nano", "edit", "sh", "clip"
+            "sort", "uniq", "rev", "tr", "nano", "edit", "vim", "vi", "view",
+            "sh", "clip"
         )
         val net = listOf(
             "dig", "nslookup", "ip", "ifconfig", "ping", "curl",

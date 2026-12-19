@@ -280,9 +280,9 @@ fun App() {
     val navController = rememberNavController()
     val isIpv7 = GlobalAppState.ipv7Mode.value
     val isAccessible = GlobalAppState.accessibilityMode.value
-    val scaffoldState = rememberScaffoldState()
     val scope = rememberCoroutineScope()
 
+    var isLeftDrawerOpen by remember { mutableStateOf(false) }
     var isRightDrawerOpen by remember { mutableStateOf(false) }
     var selectedFeature by remember { mutableStateOf<InteractiveFeature?>(null) }
     var toolSearchQuery by remember { mutableStateOf("") }
@@ -394,7 +394,7 @@ fun App() {
 
     // Hardware / gesture back closes sub-drawer -> right drawer -> left drawer
     PlatformBackHandler(
-        enabled = selectedFeature != null || isRightDrawerOpen || scaffoldState.drawerState.isOpen
+        enabled = selectedFeature != null || isRightDrawerOpen || isLeftDrawerOpen
     ) {
         when {
             selectedFeature != null -> selectedFeature = null
@@ -402,7 +402,7 @@ fun App() {
                 isRightDrawerOpen = false
                 toolSearchQuery = ""
             }
-            scaffoldState.drawerState.isOpen -> scope.launch { scaffoldState.drawerState.close() }
+            isLeftDrawerOpen -> isLeftDrawerOpen = false
         }
     }
 
@@ -421,7 +421,6 @@ fun App() {
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-                scaffoldState = scaffoldState,
                 topBar = {
                     Surface(color = navColor, elevation = AppBarDefaults.TopAppBarElevation) {
                         Row(
@@ -432,7 +431,7 @@ fun App() {
                                 .padding(end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { scope.launch { scaffoldState.drawerState.open() } }) {
+                            IconButton(onClick = { isLeftDrawerOpen = true }) {
                                 Icon(Icons.Default.Menu, contentDescription = "menu", tint = navTextColor)
                             }
                             Text(
@@ -452,6 +451,7 @@ fun App() {
                                     color = if (isInShell) navTextColor else Color.Transparent,
                                     border = BorderStroke(1.dp, navTextColor.copy(alpha = 0.85f)),
                                     modifier = Modifier.clickable {
+                                        isLeftDrawerOpen = false
                                         isRightDrawerOpen = false
                                         selectedFeature = null
                                         if (isInShell) {
@@ -491,49 +491,6 @@ fun App() {
                                     maxLines = 1,
                                     softWrap = false
                                 )
-                            }
-                        }
-                    }
-                },
-                drawerContent = {
-                    Column(modifier = Modifier.fillMaxSize().background(color = bgColor).statusBarsPadding().navigationBarsPadding()) {
-                        Text(
-                            "systems and as operations", 
-                            modifier = Modifier.padding(16.dp), 
-                            style = MaterialTheme.typography.h6,
-                            color = textColor,
-                            fontFamily = if(isIpv7) FontFamily.Cursive else FontFamily.Default
-                        )
-                        Divider(color = textColor.copy(alpha = 0.2f))
-                        
-                        LazyColumn {
-                            items(drawerScreens.value, key = { it.route }) { screen ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            scope.launch {
-                                                if (isIpv7) delay(2000)
-                                                navController.navigate(screen.route) {
-                                                    popUpTo(Screen.Dashboard.route)
-                                                    launchSingleTop = true
-                                                }
-                                                scaffoldState.drawerState.close()
-                                            }
-                                        }
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CompositionLocalProvider(LocalContentColor provides textColor) {
-                                        screen.icon()
-                                    }
-                                    Spacer(Modifier.width(32.dp))
-                                    Text(
-                                        screen.label,
-                                        color = textColor,
-                                        fontFamily = if(isAccessible) FontFamily.Default else (drawerFonts[screen.route] ?: FontFamily.Default)
-                                    )
-                                }
                             }
                         }
                     }
@@ -645,6 +602,92 @@ fun App() {
                         composable(Screen.Sudoku.route) { SudokuPanel() }
                         composable(Screen.PacketSweeper.route) { PacketSweeperPanel() }
                         composable(Screen.IPv5Shell.route) { IPv5OsScreen() }
+                    }
+                }
+            }
+
+            // Sliding Left Drawer (replaces Material 1 ModalDrawer to avoid 21:9 landscape anchor-snap bug)
+            AnimatedVisibility(
+                visible = isLeftDrawerOpen,
+                enter = fadeIn(animationSpec = tween(220)),
+                exit = fadeOut(animationSpec = tween(220))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .clickable { isLeftDrawerOpen = false }
+                )
+            }
+            AnimatedVisibility(
+                visible = isLeftDrawerOpen,
+                enter = slideInHorizontally(initialOffsetX = { -it }, animationSpec = tween(250)),
+                exit = slideOutHorizontally(targetOffsetX = { -it }, animationSpec = tween(250))
+            ) {
+                Surface(
+                    color = bgColor,
+                    elevation = 16.dp,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(0.82f)
+                        .widthIn(max = 320.dp)
+                        .clickable(enabled = false) {}
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "systems and as operations",
+                                style = MaterialTheme.typography.h6,
+                                color = textColor,
+                                fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { isLeftDrawerOpen = false }) {
+                                Icon(Icons.Default.Close, contentDescription = "close menu", tint = textColor)
+                            }
+                        }
+                        Divider(color = textColor.copy(alpha = 0.2f))
+
+                        LazyColumn {
+                            items(drawerScreens.value, key = { it.route }) { screen ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            scope.launch {
+                                                if (isIpv7) delay(2000)
+                                                navController.navigate(screen.route) {
+                                                    popUpTo(Screen.Dashboard.route)
+                                                    launchSingleTop = true
+                                                }
+                                                isLeftDrawerOpen = false
+                                            }
+                                        }
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CompositionLocalProvider(LocalContentColor provides textColor) {
+                                        screen.icon()
+                                    }
+                                    Spacer(Modifier.width(32.dp))
+                                    Text(
+                                        screen.label,
+                                        color = textColor,
+                                        fontFamily = if (isAccessible) FontFamily.Default else (drawerFonts[screen.route] ?: FontFamily.Default)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -24,6 +24,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -88,7 +93,9 @@ object IPv5OsHolder {
     var fontSizeSp by mutableStateOf(13)
     var inputValue by mutableStateOf(TextFieldValue(""))
     var editorPath by mutableStateOf<String?>(null)
+    var editorMode by mutableStateOf(EditorMode.NANO)
     var editorText by mutableStateOf("")
+    var editorOriginalText by mutableStateOf("")
 
     private var syncedMeta = false
 
@@ -198,7 +205,7 @@ fun IPv5OsScreen() {
     var skipBoot by remember { mutableStateOf(false) }
     var promptText by remember { mutableStateOf(IPv5OsHolder.engine.prompt()) }
 
-    PlatformBackHandler(enabled = IPv5OsHolder.editorPath != null) {
+    PlatformBackHandler(enabled = IPv5OsHolder.editorPath != null && IPv5OsHolder.editorMode == EditorMode.NANO) {
         IPv5OsHolder.editorPath = null
     }
 
@@ -284,7 +291,14 @@ fun IPv5OsScreen() {
                 }
                 if (res.openEditorPath != null) {
                     IPv5OsHolder.editorPath = res.openEditorPath
-                    IPv5OsHolder.editorText = IPv5OsHolder.vfs.readFile(res.openEditorPath).getOrDefault("")
+                    IPv5OsHolder.editorMode = res.openEditorMode
+                    val initial = if (res.openEditorPath == "[No Name]") {
+                        ""
+                    } else {
+                        IPv5OsHolder.vfs.readFile(res.openEditorPath).getOrDefault("")
+                    }
+                    IPv5OsHolder.editorText = initial
+                    IPv5OsHolder.editorOriginalText = initial
                 }
                 if (res.triggerReboot) {
                     IPv5OsHolder.booted = false
@@ -496,63 +510,76 @@ fun IPv5OsScreen() {
             }
         }
 
-        // Inline nano / edit overlay
+        // Inline editor overlays (nano / vim / view)
         val activeEdit = IPv5OsHolder.editorPath
         if (activeEdit != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(palette.bg)
-                    .padding(10.dp)
-            ) {
-                Row(
+            if (IPv5OsHolder.editorMode == EditorMode.NANO) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(palette.chipBg)
-                        .border(1.dp, palette.border)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxSize()
+                        .background(palette.bg)
+                        .padding(10.dp)
                 ) {
-                    Text(
-                        text = "nano: $activeEdit",
-                        color = palette.prompt,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = fontSize,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickKeyChip("Cancel", palette) {
-                        IPv5OsHolder.editorPath = null
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    QuickKeyChip("Save", palette, highlight = true) {
-                        val raw = IPv5OsHolder.editorText
-                        val content = if (raw.isNotEmpty() && !raw.endsWith("\n")) "$raw\n" else raw
-                        val res = IPv5OsHolder.vfs.writeFile(activeEdit, content, append = false)
-                        if (res.isSuccess) {
-                            IPv5OsHolder.lines.add(TerminalLine("Saved $activeEdit (${content.length} bytes).", LineKind.SYSTEM))
-                        } else {
-                            IPv5OsHolder.lines.add(TerminalLine("Save failed: ${res.exceptionOrNull()?.message}", LineKind.ERROR))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.chipBg)
+                            .border(1.dp, palette.border)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "nano: $activeEdit",
+                            color = palette.prompt,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickKeyChip("Cancel", palette) {
+                            IPv5OsHolder.editorPath = null
                         }
-                        IPv5OsHolder.editorPath = null
+                        Spacer(Modifier.width(8.dp))
+                        QuickKeyChip("Save", palette, highlight = true) {
+                            val raw = IPv5OsHolder.editorText
+                            val content = if (raw.isNotEmpty() && !raw.endsWith("\n")) "$raw\n" else raw
+                            val res = IPv5OsHolder.vfs.writeFile(activeEdit, content, append = false)
+                            if (res.isSuccess) {
+                                IPv5OsHolder.lines.add(TerminalLine("Saved $activeEdit (${content.length} bytes).", LineKind.SYSTEM))
+                            } else {
+                                IPv5OsHolder.lines.add(TerminalLine("Save failed: ${res.exceptionOrNull()?.message}", LineKind.ERROR))
+                            }
+                            IPv5OsHolder.editorPath = null
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    BasicTextField(
+                        value = IPv5OsHolder.editorText,
+                        onValueChange = { IPv5OsHolder.editorText = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .border(1.dp, palette.border)
+                            .padding(8.dp),
+                        textStyle = TextStyle(
+                            color = palette.fg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize,
+                            lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp
+                        ),
+                        cursorBrush = SolidColor(palette.fg)
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                BasicTextField(
-                    value = IPv5OsHolder.editorText,
-                    onValueChange = { IPv5OsHolder.editorText = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .border(1.dp, palette.border)
-                        .padding(8.dp),
-                    textStyle = TextStyle(
-                        color = palette.fg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = fontSize,
-                        lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp
-                    ),
-                    cursorBrush = SolidColor(palette.fg)
+            } else {
+                VimEditorOverlay(
+                    initialPath = activeEdit,
+                    initialReadOnly = IPv5OsHolder.editorMode == EditorMode.VIEW,
+                    palette = palette,
+                    fontSizeSp = IPv5OsHolder.fontSizeSp,
+                    onExit = {
+                        IPv5OsHolder.editorPath = null
+                        focusInputAndShowKeyboard()
+                    }
                 )
             }
         }
@@ -580,5 +607,453 @@ private fun QuickKeyChip(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
+    }
+}
+
+private enum class VimMode {
+    NORMAL, INSERT, COMMAND
+}
+
+@Composable
+private fun VimEditorOverlay(
+    initialPath: String,
+    initialReadOnly: Boolean,
+    palette: TerminalPalette,
+    fontSizeSp: Int,
+    onExit: () -> Unit
+) {
+    val fontSize = fontSizeSp.sp
+    val lineHeight = (fontSizeSp + 4).sp
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val insertFocusRequester = remember { FocusRequester() }
+    val cmdFocusRequester = remember { FocusRequester() }
+    val normalListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    var currentPath by remember(initialPath) { mutableStateOf(initialPath) }
+    var isReadOnly by remember(initialPath, initialReadOnly) { mutableStateOf(initialReadOnly) }
+    var vimMode by remember { mutableStateOf(VimMode.NORMAL) }
+    var showLineNumbers by remember { mutableStateOf(false) }
+    var cursorLine by remember { mutableStateOf(0) }
+    var commandText by remember { mutableStateOf("") }
+    var warnedReadOnlyEdit by remember { mutableStateOf(false) }
+
+    val isModified = IPv5OsHolder.editorText != IPv5OsHolder.editorOriginalText
+
+    val initialBanner = remember(initialPath, initialReadOnly) {
+        val text = IPv5OsHolder.editorText
+        val lineCount = if (text.isEmpty()) 0 else text.trimEnd('\n').lines().size
+        val roTag = if (initialReadOnly) " [readonly]" else ""
+        if (initialPath == "[No Name]") {
+            "\"[No Name]\" [New] -- type :q<Enter> to quit"
+        } else if (IPv5OsHolder.vfs.resolve(initialPath) == null) {
+            "\"$initialPath\" [New]$roTag"
+        } else {
+            "\"$initialPath\"$roTag ${lineCount}L, ${text.length}B"
+        }
+    }
+    var statusMessage by remember(initialPath) { mutableStateOf(initialBanner) }
+    var statusIsError by remember { mutableStateOf(false) }
+
+    // Classic Vim trap: Back NEVER exits Vim; you must use :q / :q! / :wq
+    PlatformBackHandler(enabled = true) {
+        vimMode = VimMode.NORMAL
+        commandText = ""
+        statusMessage = "Type  :qa  and press <Enter> to exit Vim"
+        statusIsError = false
+    }
+
+    LaunchedEffect(vimMode) {
+        when (vimMode) {
+            VimMode.INSERT -> {
+                delay(40)
+                try {
+                    insertFocusRequester.requestFocus()
+                    keyboardController?.show()
+                } catch (_: Exception) {
+                }
+            }
+            VimMode.COMMAND -> {
+                delay(40)
+                try {
+                    cmdFocusRequester.requestFocus()
+                    keyboardController?.show()
+                } catch (_: Exception) {
+                }
+            }
+            VimMode.NORMAL -> {
+                keyboardController?.hide()
+            }
+        }
+    }
+
+    fun writeBuffer(targetArg: String?, force: Boolean): Boolean {
+        val destPath = when {
+            !targetArg.isNullOrBlank() -> IPv5OsHolder.vfs.normalizePath(IPv5OsHolder.engine.cwd, targetArg.trim())
+            currentPath == "[No Name]" -> {
+                statusMessage = "E32: No file name (use :w <file>)"
+                statusIsError = true
+                return false
+            }
+            else -> currentPath
+        }
+        if (isReadOnly && !force) {
+            statusMessage = "E45: 'readonly' option is set (add ! to override)"
+            statusIsError = true
+            return false
+        }
+        val raw = IPv5OsHolder.editorText
+        val content = if (raw.isNotEmpty() && !raw.endsWith("\n")) "$raw\n" else raw
+        val res = IPv5OsHolder.vfs.writeFile(destPath, content, append = false)
+        return if (res.isSuccess) {
+            currentPath = destPath
+            IPv5OsHolder.editorPath = destPath
+            IPv5OsHolder.editorText = content
+            IPv5OsHolder.editorOriginalText = content
+            val linesCount = if (content.isEmpty()) 0 else content.trimEnd('\n').lines().size
+            statusMessage = "\"$destPath\" ${linesCount}L, ${content.length}B written"
+            statusIsError = false
+            true
+        } else {
+            statusMessage = "E212: Can't open file for writing: ${res.exceptionOrNull()?.message}"
+            statusIsError = true
+            false
+        }
+    }
+
+    fun executeExCommand(rawCmd: String) {
+        val trimmed = rawCmd.trim()
+        vimMode = VimMode.NORMAL
+        commandText = ""
+        if (trimmed.isEmpty()) return
+
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        val cmd = parts[0]
+        val arg = parts.getOrNull(1)?.trim()
+
+        when (cmd) {
+            "q", "qa", "quit" -> {
+                if (isModified) {
+                    statusMessage = "E37: No write since last change (add ! to override)"
+                    statusIsError = true
+                } else {
+                    onExit()
+                }
+            }
+            "q!", "qa!", "quit!" -> {
+                onExit()
+            }
+            "w", "write" -> {
+                writeBuffer(arg, force = false)
+            }
+            "w!", "write!" -> {
+                writeBuffer(arg, force = true)
+            }
+            "wq", "x", "wqa" -> {
+                if (writeBuffer(arg, force = false)) onExit()
+            }
+            "wq!", "x!", "wqa!" -> {
+                if (writeBuffer(arg, force = true)) onExit()
+            }
+            "set" -> {
+                when (arg?.lowercase()) {
+                    "nu", "number" -> {
+                        showLineNumbers = true
+                        statusMessage = "number enabled"
+                        statusIsError = false
+                    }
+                    "nonu", "nonumber" -> {
+                        showLineNumbers = false
+                        statusMessage = "number disabled"
+                        statusIsError = false
+                    }
+                    "ro", "readonly" -> {
+                        isReadOnly = true
+                        statusMessage = "readonly enabled"
+                        statusIsError = false
+                    }
+                    "noro", "noreadonly" -> {
+                        isReadOnly = false
+                        statusMessage = "readonly disabled"
+                        statusIsError = false
+                    }
+                    else -> {
+                        statusMessage = "E518: Unknown option: ${arg ?: ""}"
+                        statusIsError = true
+                    }
+                }
+            }
+            "h", "help" -> {
+                statusMessage = "ESC->Normal | i->Insert | :w->Save | :q->Quit | :q!->Force quit"
+                statusIsError = false
+            }
+            else -> {
+                statusMessage = "E492: Not an editor command: $trimmed"
+                statusIsError = true
+            }
+        }
+    }
+
+    val bufferLines = remember(IPv5OsHolder.editorText) {
+        if (IPv5OsHolder.editorText.isEmpty()) listOf("")
+        else IPv5OsHolder.editorText.trimEnd('\n').split('\n')
+    }
+    if (cursorLine > bufferLines.lastIndex) {
+        cursorLine = bufferLines.lastIndex.coerceAtLeast(0)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
+                    if (vimMode != VimMode.NORMAL) {
+                        vimMode = VimMode.NORMAL
+                        commandText = ""
+                        statusMessage = ""
+                        statusIsError = false
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+    ) {
+        // Main Vim buffer viewport
+        if (vimMode == VimMode.INSERT) {
+            BasicTextField(
+                value = IPv5OsHolder.editorText,
+                onValueChange = { updated ->
+                    IPv5OsHolder.editorText = updated
+                    if (isReadOnly && !warnedReadOnlyEdit) {
+                        warnedReadOnlyEdit = true
+                        statusMessage = "W10: Warning: Changing a readonly file"
+                        statusIsError = true
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .focusRequester(insertFocusRequester)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                textStyle = TextStyle(
+                    color = palette.fg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSize,
+                    lineHeight = lineHeight
+                ),
+                cursorBrush = SolidColor(palette.fg),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
+            )
+        } else {
+            LazyColumn(
+                state = normalListState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                itemsIndexed(bufferLines) { idx, line ->
+                    val isCurrent = idx == cursorLine
+                    val lineBg = if (isCurrent) palette.chipBg else Color.Transparent
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(lineBg)
+                            .clickable { cursorLine = idx }
+                            .padding(vertical = 1.dp)
+                    ) {
+                        if (showLineNumbers) {
+                            Text(
+                                text = (idx + 1).toString().padStart(3) + " ",
+                                color = palette.dim,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = fontSize,
+                                lineHeight = lineHeight
+                            )
+                        }
+                        Text(
+                            text = line.ifEmpty { " " },
+                            color = palette.fg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize,
+                            lineHeight = lineHeight
+                        )
+                    }
+                }
+                // Classic Vim '~' empty lines below EOF
+                items(12) {
+                    Text(
+                        text = "~",
+                        color = palette.dim,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight
+                    )
+                }
+            }
+        }
+
+        // Vim mobile quick-key strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.chipBg)
+                .border(width = 0.5.dp, color = palette.border)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuickKeyChip("ESC", palette, highlight = vimMode != VimMode.NORMAL) {
+                vimMode = VimMode.NORMAL
+                commandText = ""
+                statusIsError = false
+                if (statusMessage.startsWith("-- ")) statusMessage = ""
+            }
+            QuickKeyChip(":", palette, highlight = vimMode == VimMode.COMMAND) {
+                vimMode = VimMode.COMMAND
+                commandText = ""
+                statusIsError = false
+            }
+            QuickKeyChip("i", palette, highlight = vimMode == VimMode.INSERT) {
+                vimMode = VimMode.INSERT
+                statusIsError = false
+                statusMessage = if (isReadOnly) "-- INSERT -- (readonly)" else "-- INSERT --"
+            }
+            QuickKeyChip("j", palette) {
+                if (vimMode == VimMode.NORMAL && cursorLine < bufferLines.lastIndex) {
+                    cursorLine++
+                    scope.launch { normalListState.scrollToItem(cursorLine) }
+                }
+            }
+            QuickKeyChip("k", palette) {
+                if (vimMode == VimMode.NORMAL && cursorLine > 0) {
+                    cursorLine--
+                    scope.launch { normalListState.scrollToItem(cursorLine) }
+                }
+            }
+            QuickKeyChip("dd", palette) {
+                if (vimMode == VimMode.NORMAL && bufferLines.isNotEmpty()) {
+                    val mutable = bufferLines.toMutableList()
+                    mutable.removeAt(cursorLine.coerceIn(0, mutable.lastIndex))
+                    IPv5OsHolder.editorText = if (mutable.isEmpty()) "" else mutable.joinToString("\n") + "\n"
+                    cursorLine = cursorLine.coerceAtMost((mutable.size - 1).coerceAtLeast(0))
+                    if (isReadOnly && !warnedReadOnlyEdit) {
+                        warnedReadOnlyEdit = true
+                        statusMessage = "W10: Warning: Changing a readonly file"
+                        statusIsError = true
+                    }
+                }
+            }
+            QuickKeyChip("gg", palette) {
+                if (vimMode == VimMode.NORMAL) {
+                    cursorLine = 0
+                    scope.launch { normalListState.scrollToItem(0) }
+                }
+            }
+            QuickKeyChip("G", palette) {
+                if (vimMode == VimMode.NORMAL) {
+                    cursorLine = bufferLines.lastIndex.coerceAtLeast(0)
+                    scope.launch { normalListState.scrollToItem(cursorLine) }
+                }
+            }
+            QuickKeyChip("Ctrl+C", palette) {
+                vimMode = VimMode.NORMAL
+                commandText = ""
+                statusMessage = "Type  :qa  and press <Enter> to exit Vim"
+                statusIsError = false
+            }
+        }
+
+        // Inverted Vim status bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.fg)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val flags = buildString {
+                if (isReadOnly) append(" [RO]")
+                if (isModified) append(" [+]")
+            }
+            Text(
+                text = "${if (initialReadOnly) "view" else "vim"}: $currentPath$flags",
+                color = palette.bg,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${vimMode.name}  ${cursorLine + 1}/${bufferLines.size}",
+                color = palette.bg,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Bottom ex command / status line
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.bg)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (vimMode == VimMode.COMMAND) {
+                Text(
+                    text = ":",
+                    color = palette.prompt,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.Bold
+                )
+                BasicTextField(
+                    value = commandText,
+                    onValueChange = { commandText = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cmdFocusRequester),
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = palette.fg,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = fontSize
+                    ),
+                    cursorBrush = SolidColor(palette.fg),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = ImeAction.Send,
+                        autoCorrectEnabled = false
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSend = { executeExCommand(commandText) }
+                    )
+                )
+                Spacer(Modifier.width(6.dp))
+                QuickKeyChip("↵", palette, highlight = true) {
+                    executeExCommand(commandText)
+                }
+            } else {
+                Text(
+                    text = if (vimMode == VimMode.INSERT && !statusIsError) {
+                        if (isReadOnly) "-- INSERT -- (readonly)" else "-- INSERT --"
+                    } else {
+                        statusMessage.ifEmpty { " " }
+                    },
+                    color = if (statusIsError) palette.error else palette.prompt,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = fontSize,
+                    fontWeight = if (vimMode == VimMode.INSERT || statusIsError) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        }
     }
 }
