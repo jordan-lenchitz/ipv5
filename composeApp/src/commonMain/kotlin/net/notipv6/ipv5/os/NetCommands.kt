@@ -119,7 +119,7 @@ object NetCommands {
         return parseDohJson(res.body)
     }
 
-    suspend fun runDig(args: List<String>, vfs: VirtualFs): String {
+    suspend fun runDig(args: List<String>, vfs: VirtualFs, columns: Int = 80): String {
         var domain = ""
         var qType = ""
         var shortMode = false
@@ -213,15 +213,27 @@ object NetCommands {
             appendLine(";$domain.\t\tIN\t${qType.ifEmpty { "ALL" }}")
             appendLine()
             appendLine(";; ANSWER SECTION:")
+            val narrow = columns < 62
             for (r in realAnswers) {
-                appendLine("${r.name.padEnd(24)} ${r.ttl.toString().padStart(5)}  IN  ${r.type.padEnd(5)} ${r.data}")
+                if (narrow) {
+                    appendLine("${r.name} ${r.ttl} IN ${r.type}")
+                    appendLine("  ${r.data}")
+                } else {
+                    appendLine("${r.name.padEnd(24)} ${r.ttl.toString().padStart(5)}  IN  ${r.type.padEnd(5)} ${r.data}")
+                }
             }
             if (includeV5) {
                 val flux = v5Addr.fluxCapacitorState.toString().take(5)
-                appendLine(
-                    "${v5Record.name.padEnd(24)} ${v5Record.ttl.toString().padStart(5)}  IN  AAA   ${v5Record.data}" +
-                        "   ; flux=${flux}v qei=${v5Addr.quantumEntanglementIndex}"
-                )
+                if (narrow) {
+                    appendLine("${v5Record.name} ${v5Record.ttl} IN AAA")
+                    appendLine("  ${v5Record.data}")
+                    appendLine("  ; flux=${flux}v qei=${v5Addr.quantumEntanglementIndex}")
+                } else {
+                    appendLine(
+                        "${v5Record.name.padEnd(24)} ${v5Record.ttl.toString().padStart(5)}  IN  AAA   ${v5Record.data}" +
+                            "   ; flux=${flux}v qei=${v5Addr.quantumEntanglementIndex}"
+                    )
+                }
             }
             appendLine()
             appendLine(";; Query time: $elapsedMs msec")
@@ -529,7 +541,17 @@ object NetCommands {
         }
     }
 
-    fun runSs(): String {
+    fun runSs(columns: Int = 80): String {
+        if (columns < 64) {
+            return """
+                NETID  STATE   LOCAL -> PEER (PROC)
+                tcp    LISTEN  0.0.0.0:22 -> *:* (sshd-fake)
+                udp5   ESTAB   10.5.42.199.13:55551 -> 1.1.1.1.1:53 (ipv5d)
+                udp5   LISTEN  0.0.0.0.0:5555 -> *:* (ipv5d)
+                miis   ESTAB   10.5.0.0.11:7740 -> radioshack.ipv5:23 (mumps)
+                avian  LISTEN  10.11.49.0.5:1149 -> *:* (pigeon-carrierd)
+            """.trimIndent() + "\n"
+        }
         return """
             Netid   State      Local Address:Port           Peer Address:Port        Process
             tcp     LISTEN     0.0.0.0:22                   0.0.0.0:*                sshd-fake

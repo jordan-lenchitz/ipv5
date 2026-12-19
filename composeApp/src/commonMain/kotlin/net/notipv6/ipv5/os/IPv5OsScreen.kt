@@ -86,6 +86,9 @@ object IPv5OsHolder {
     var booted by mutableStateOf(false)
     var themeName by mutableStateOf("green")
     var fontSizeSp by mutableStateOf(13)
+    var inputValue by mutableStateOf(TextFieldValue(""))
+    var editorPath by mutableStateOf<String?>(null)
+    var editorText by mutableStateOf("")
 
     private var syncedMeta = false
 
@@ -189,28 +192,14 @@ fun IPv5OsScreen() {
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    var input by remember { mutableStateOf(TextFieldValue("")) }
     var historyCursor by remember { mutableStateOf(-1) }
     var runningJob by remember { mutableStateOf<Job?>(null) }
     var isBooting by remember { mutableStateOf(!IPv5OsHolder.booted) }
     var skipBoot by remember { mutableStateOf(false) }
     var promptText by remember { mutableStateOf(IPv5OsHolder.engine.prompt()) }
-    var cursorVisible by remember { mutableStateOf(true) }
 
-    // Inline nano/edit modal state
-    var editorPath by remember { mutableStateOf<String?>(null) }
-    var editorText by remember { mutableStateOf("") }
-
-    PlatformBackHandler(enabled = editorPath != null) {
-        editorPath = null
-    }
-
-    // Blinking cursor for the live inline prompt
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(550)
-            cursorVisible = !cursorVisible
-        }
+    PlatformBackHandler(enabled = IPv5OsHolder.editorPath != null) {
+        IPv5OsHolder.editorPath = null
     }
 
     fun focusInputAndShowKeyboard() {
@@ -263,10 +252,10 @@ fun IPv5OsScreen() {
         focusInputAndShowKeyboard()
     }
 
-    LaunchedEffect(IPv5OsHolder.lines.size, isBooting, runningJob != null) {
-        val totalItems = IPv5OsHolder.lines.size + 1
-        if (totalItems > 0) {
-            listState.scrollToItem((totalItems - 1).coerceAtLeast(0))
+    LaunchedEffect(IPv5OsHolder.lines.size, runningJob != null) {
+        val lastIdx = IPv5OsHolder.lines.lastIndex + (if (runningJob != null) 1 else 0)
+        if (lastIdx >= 0) {
+            listState.scrollToItem(lastIdx)
         }
     }
 
@@ -275,7 +264,7 @@ fun IPv5OsScreen() {
         val cmd = rawCmd.trim()
         val activePrompt = IPv5OsHolder.engine.prompt()
         IPv5OsHolder.lines.add(TerminalLine("$activePrompt$cmd", LineKind.COMMAND))
-        input = TextFieldValue("")
+        IPv5OsHolder.inputValue = TextFieldValue("")
         historyCursor = -1
         if (cmd.isEmpty()) return
 
@@ -294,8 +283,8 @@ fun IPv5OsScreen() {
                     IPv5OsHolder.appendBlock(res.output, kind)
                 }
                 if (res.openEditorPath != null) {
-                    editorPath = res.openEditorPath
-                    editorText = IPv5OsHolder.vfs.readFile(res.openEditorPath).getOrDefault("")
+                    IPv5OsHolder.editorPath = res.openEditorPath
+                    IPv5OsHolder.editorText = IPv5OsHolder.vfs.readFile(res.openEditorPath).getOrDefault("")
                 }
                 if (res.triggerReboot) {
                     IPv5OsHolder.booted = false
@@ -315,22 +304,28 @@ fun IPv5OsScreen() {
     }
 
     fun insertAtCursor(snippet: String) {
-        val t = input.text
-        val sel = input.selection
+        val cur = IPv5OsHolder.inputValue
+        val t = cur.text
+        val sel = cur.selection
         val start = sel.min.coerceIn(0, t.length)
         val end = sel.max.coerceIn(0, t.length)
         val next = t.substring(0, start) + snippet + t.substring(end)
         val cursor = start + snippet.length
-        input = TextFieldValue(next, TextRange(cursor))
+        IPv5OsHolder.inputValue = TextFieldValue(next, TextRange(cursor))
         focusInputAndShowKeyboard()
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
+        val computedCols = ((maxWidth.value - 20f) / (IPv5OsHolder.fontSizeSp * 0.62f)).toInt().coerceIn(30, 140)
+        LaunchedEffect(computedCols) {
+            IPv5OsHolder.engine.columns = computedCols
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Terminal output scrollback (tap anywhere to skip boot or focus keyboard)
             LazyColumn(
@@ -369,28 +364,14 @@ fun IPv5OsScreen() {
                     )
                 }
 
-                // Inline live prompt right underneath the last output line
-                if (!isBooting) {
+                if (!isBooting && runningJob != null) {
                     item {
-                        if (runningJob != null) {
-                            Text(
-                                text = "... running (tap Ctrl+C to cancel)",
-                                color = palette.dim,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = fontSize
-                            )
-                        } else {
-                            val block = if (cursorVisible) "█" else " "
-                            Text(
-                                text = "$promptText${input.text}$block",
-                                color = palette.prompt,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = fontSize,
-                                lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = "... running (tap Ctrl+C to cancel)",
+                            color = palette.dim,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize
+                        )
                     }
                 }
             }
@@ -407,8 +388,8 @@ fun IPv5OsScreen() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 QuickKeyChip("Tab", palette) {
-                    val completed = IPv5OsHolder.engine.tabComplete(input.text)
-                    input = TextFieldValue(completed, TextRange(completed.length))
+                    val completed = IPv5OsHolder.engine.tabComplete(IPv5OsHolder.inputValue.text)
+                    IPv5OsHolder.inputValue = TextFieldValue(completed, TextRange(completed.length))
                     focusInputAndShowKeyboard()
                 }
                 QuickKeyChip("↑", palette) {
@@ -417,7 +398,7 @@ fun IPv5OsScreen() {
                         val nextIdx = if (historyCursor == -1) hist.lastIndex else (historyCursor - 1).coerceAtLeast(0)
                         historyCursor = nextIdx
                         val h = hist[nextIdx]
-                        input = TextFieldValue(h, TextRange(h.length))
+                        IPv5OsHolder.inputValue = TextFieldValue(h, TextRange(h.length))
                         focusInputAndShowKeyboard()
                     }
                 }
@@ -426,11 +407,11 @@ fun IPv5OsScreen() {
                     if (historyCursor != -1) {
                         if (historyCursor >= hist.lastIndex) {
                             historyCursor = -1
-                            input = TextFieldValue("")
+                            IPv5OsHolder.inputValue = TextFieldValue("")
                         } else {
                             historyCursor++
                             val h = hist[historyCursor]
-                            input = TextFieldValue(h, TextRange(h.length))
+                            IPv5OsHolder.inputValue = TextFieldValue(h, TextRange(h.length))
                         }
                         focusInputAndShowKeyboard()
                     }
@@ -448,7 +429,7 @@ fun IPv5OsScreen() {
                         promptText = IPv5OsHolder.engine.prompt()
                         IPv5OsHolder.lines.add(TerminalLine("^C (exited MUMPS)", LineKind.ERROR))
                     } else {
-                        input = TextFieldValue("")
+                        IPv5OsHolder.inputValue = TextFieldValue("")
                     }
                 }
                 QuickKeyChip("clear", palette) {
@@ -456,7 +437,7 @@ fun IPv5OsScreen() {
                 }
             }
 
-            // Active prompt + input bar (always visibly bordered & tappable)
+            // Single active prompt + input bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -478,7 +459,7 @@ fun IPv5OsScreen() {
                         .padding(horizontal = 2.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    if (input.text.isEmpty()) {
+                    if (IPv5OsHolder.inputValue.text.isEmpty()) {
                         Text(
                             text = "type command...",
                             color = palette.dim.copy(alpha = 0.7f),
@@ -487,8 +468,8 @@ fun IPv5OsScreen() {
                         )
                     }
                     BasicTextField(
-                        value = input,
-                        onValueChange = { input = it },
+                        value = IPv5OsHolder.inputValue,
+                        onValueChange = { IPv5OsHolder.inputValue = it },
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
@@ -504,19 +485,19 @@ fun IPv5OsScreen() {
                             autoCorrectEnabled = false
                         ),
                         keyboardActions = KeyboardActions(
-                            onSend = { submitCommand(input.text) }
+                            onSend = { submitCommand(IPv5OsHolder.inputValue.text) }
                         )
                     )
                 }
                 Spacer(Modifier.width(6.dp))
                 QuickKeyChip("↵", palette, highlight = true) {
-                    submitCommand(input.text)
+                    submitCommand(IPv5OsHolder.inputValue.text)
                 }
             }
         }
 
         // Inline nano / edit overlay
-        val activeEdit = editorPath
+        val activeEdit = IPv5OsHolder.editorPath
         if (activeEdit != null) {
             Column(
                 modifier = Modifier
@@ -541,24 +522,25 @@ fun IPv5OsScreen() {
                         modifier = Modifier.weight(1f)
                     )
                     QuickKeyChip("Cancel", palette) {
-                        editorPath = null
+                        IPv5OsHolder.editorPath = null
                     }
                     Spacer(Modifier.width(8.dp))
                     QuickKeyChip("Save", palette, highlight = true) {
-                        val content = if (editorText.isNotEmpty() && !editorText.endsWith("\n")) "$editorText\n" else editorText
+                        val raw = IPv5OsHolder.editorText
+                        val content = if (raw.isNotEmpty() && !raw.endsWith("\n")) "$raw\n" else raw
                         val res = IPv5OsHolder.vfs.writeFile(activeEdit, content, append = false)
                         if (res.isSuccess) {
                             IPv5OsHolder.lines.add(TerminalLine("Saved $activeEdit (${content.length} bytes).", LineKind.SYSTEM))
                         } else {
                             IPv5OsHolder.lines.add(TerminalLine("Save failed: ${res.exceptionOrNull()?.message}", LineKind.ERROR))
                         }
-                        editorPath = null
+                        IPv5OsHolder.editorPath = null
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 BasicTextField(
-                    value = editorText,
-                    onValueChange = { editorText = it },
+                    value = IPv5OsHolder.editorText,
+                    onValueChange = { IPv5OsHolder.editorText = it },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()

@@ -20,13 +20,19 @@ class ShellEngine(
     private val ipv5Provider: () -> IPv5Address
 ) {
     var cwd: String = "/home"
+    var columns: Int = 44
+        set(value) {
+            field = value.coerceIn(28, 160)
+            env["COLUMNS"] = field.toString()
+        }
     val env: MutableMap<String, String> = linkedMapOf(
         "USER" to "root",
         "HOME" to "/home",
         "SHELL" to "/bin/ipv5sh",
         "TERM" to "pdp11-tty0",
         "PATH" to "/bin:/usr/bin:/sbin",
-        "HOSTNAME" to "ipv5-os"
+        "HOSTNAME" to "ipv5-os",
+        "COLUMNS" to "44"
     )
     val aliases: MutableMap<String, String> = linkedMapOf()
     val history: MutableList<String> = mutableListOf()
@@ -400,7 +406,7 @@ class ShellEngine(
             }
 
             // Networking
-            "dig" -> ShellResult(NetCommands.runDig(args, vfs))
+            "dig" -> ShellResult(NetCommands.runDig(args, vfs, columns))
             "nslookup" -> ShellResult(NetCommands.runNslookup(args, vfs))
             "ip" -> ShellResult(NetCommands.runIp(args, ipv5Provider()))
             "ifconfig" -> ShellResult(NetCommands.runIp(listOf("a"), ipv5Provider()))
@@ -408,7 +414,7 @@ class ShellEngine(
             "curl" -> ShellResult(NetCommands.runCurl(args))
             "whois" -> ShellResult(NetCommands.runWhois(args))
             "traceroute" -> ShellResult(NetCommands.runTraceroute(args, vfs))
-            "ss", "netstat" -> ShellResult(NetCommands.runSs())
+            "ss", "netstat" -> ShellResult(NetCommands.runSs(columns))
             "ipv5" -> {
                 val count = args.firstOrNull()?.toIntOrNull()?.coerceIn(1, 10) ?: 1
                 val out = (1..count).joinToString("\n") { IPv5Address.generateQuantum().toString() }
@@ -514,9 +520,10 @@ class ShellEngine(
             return ShellResult(if (names.isEmpty()) "" else names.joinToString("  ") + "\n")
         }
         val sb = StringBuilder()
+        val compact = columns < 48
         if (showAll) {
-            sb.appendLine("drwxr-xr-x 1 root root      0 .")
-            sb.appendLine("drwxr-xr-x 1 root root      0 ..")
+            sb.appendLine(if (compact) "drwxr-xr-x     0 ." else "drwxr-xr-x 1 root root      0 .")
+            sb.appendLine(if (compact) "drwxr-xr-x     0 .." else "drwxr-xr-x 1 root root      0 ..")
         }
         for ((name, child) in entries) {
             val sz = when (child) {
@@ -525,7 +532,11 @@ class ShellEngine(
                 is FsNode.DynamicFile -> 0
             }
             val suffix = if (child is FsNode.Dir) "/" else ""
-            sb.appendLine("${child.perms} 1 root root ${sz.toString().padStart(6)} $name$suffix")
+            if (compact) {
+                sb.appendLine("${child.perms} ${sz.toString().padStart(5)} $name$suffix")
+            } else {
+                sb.appendLine("${child.perms} 1 root root ${sz.toString().padStart(6)} $name$suffix")
+            }
         }
         return ShellResult(sb.toString())
     }
@@ -761,6 +772,20 @@ class ShellEngine(
     }
 
     private fun runPs(): ShellResult {
+        if (columns < 54) {
+            return ShellResult(
+                """
+                PID  STAT COMMAND
+                1    Ss   init-ipv5
+                5    S<   ipv5d --octets=5
+                42   S    mumps-tree-gardener
+                127  D    miis-dread-watchdog
+                404  Z    [ipv6-compat] <defunct>
+                555  S    pigeon-carrierd
+                774  R+   ipv5sh
+                """.trimIndent() + "\n"
+            )
+        }
         return ShellResult(
             """
             PID   STAT  TIME   COMMAND
@@ -778,10 +803,27 @@ class ShellEngine(
     private fun runTop(): ShellResult {
         val t = getDeviceTelemetry()
         val pct = getBatteryLevel()?.let { "$it%" } ?: "n/a"
+        val freeMb = (t.heapMaxMb - t.heapUsedMb).coerceAtLeast(1)
+        if (columns < 52) {
+            return ShellResult(
+                """
+                top - IPv5 OS | up ${t.uptimeFormatted} | batt $pct
+                CPU: ${t.cpuCores}c (${t.abi}) | Mem: ${t.heapUsedMb}/${t.heapMaxMb}M
+                Swap: 55M PDP-11 core (1M used)
+
+                PID  %CPU  %MEM COMMAND
+                5    55.5   4.2 ipv5d
+                42    4.2   2.1 mumps-gardener
+                555   1.4   0.9 pigeon-carrierd
+                127  -1.2   0.1 miis-dread
+                774   0.5   1.0 ipv5sh
+                """.trimIndent() + "\n"
+            )
+        }
         return ShellResult(
             """
             top - IPv5 OS 5.0.0 | up ${t.uptimeFormatted} | batt $pct | ${t.cpuCores} cores (${t.abi})
-            Mem: ${t.heapMaxMb}M total, ${t.heapUsedMb}M used, ${(t.heapMaxMb - t.heapUsedMb).coerceAtLeast(1)}M free
+            Mem: ${t.heapMaxMb}M total, ${t.heapUsedMb}M used, ${freeMb}M free
             Swap: 55M PDP-11 core, 1M used
 
             PID   USER   %CPU   %MEM  COMMAND
@@ -799,9 +841,9 @@ class ShellEngine(
         val freeMb = (t.heapMaxMb - t.heapUsedMb).coerceAtLeast(1)
         return ShellResult(
             """
-                          total        used        free
-            Mem:          ${t.heapMaxMb}Mi        ${t.heapUsedMb}Mi        ${freeMb}Mi
-            Swap:         55Mi         1Mi          54Mi (magnetic core)
+                  total   used   free
+            Mem:  ${t.heapMaxMb}Mi  ${t.heapUsedMb}Mi  ${freeMb}Mi
+            Swap: 55Mi    1Mi    54Mi (core)
             """.trimIndent() + "\n"
         )
     }
@@ -810,6 +852,17 @@ class ShellEngine(
         val usedKb = (vfs.homeUsedBytes() + 1023) / 1024
         val limitKb = VirtualFs.HOME_LIMIT_BYTES / 1024
         val pct = ((vfs.homeUsedBytes() * 100) / VirtualFs.HOME_LIMIT_BYTES).coerceIn(0, 100)
+        if (columns < 56) {
+            return ShellResult(
+                """
+                FS         USED/SIZE  USE% MOUNT
+                tmpfs      128K/64M     1% /
+                home-store ${usedKb}K/${limitKb}K   ${pct.toString().padStart(3)}% /home
+                mumps-tree ${vfs.mumpsGlobals.size}K/55M     1% ^GLOBAL
+                /dev/ipv5  5.8E/5.5E  105% /dev/ipv5
+                """.trimIndent() + "\n"
+            )
+        }
         return ShellResult(
             """
             Filesystem     Size   Used   Avail  Use%  Mounted on
@@ -825,6 +878,30 @@ class ShellEngine(
         val t = getDeviceTelemetry()
         val v5 = ipv5Provider()
         val batt = getBatteryLevel()?.let { "$it%" } ?: "n/a"
+        if (columns < 64) {
+            return ShellResult(
+                """
+                 ___ ____        ____
+                |_ _|  _ \__   _| ___|
+                 | || |_) \ \ / /___ \
+                 | ||  __/ \ V / ___) |
+                |___|_|     \_/ |____/
+                [5-OCTET CERTIFIED]
+
+                root@ipv5-os
+                ------------
+                OS: IPv5 OS 5.0.0 (MIIS-Chaos)
+                Host: ${t.model}
+                Kernel: 5.0.0-pdp11 (${t.osVersion})
+                CPU: ${t.cpuCores} cores (${t.abi})
+                Display: ${t.screenResolution} @ ${t.refreshRateHz}Hz
+                Memory: ${t.heapUsedMb}MiB / ${t.heapMaxMb}MiB
+                Battery: $batt (${t.chargingSource})
+                IPv5: ${v5.octets.joinToString(".")}
+                Shell: ipv5sh 0.5 | Globals: ${vfs.mumpsGlobals.size}
+                """.trimIndent() + "\n"
+            )
+        }
         return ShellResult(
             """
              ___ ____        ____
@@ -969,18 +1046,31 @@ class ShellEngine(
     }
 
     private fun renderFiveLeggedCow(msg: String): String {
-        val text = msg.take(44)
-        val bar = "-".repeat(text.length + 2)
-        return """
-             $bar
-            < $text >
-             $bar
+        val maxBubble = (columns - 6).coerceIn(16, 44)
+        val wrapped = wrapParagraph(msg.replace('\n', ' '), maxBubble)
+        val width = wrapped.maxOfOrNull { it.length } ?: 1
+        val top = " " + "-".repeat(width + 2)
+        val bot = " " + "-".repeat(width + 2)
+        val body = if (wrapped.size == 1) {
+            "< ${wrapped[0].padEnd(width)} >"
+        } else {
+            wrapped.mapIndexed { idx, line ->
+                val (l, r) = when (idx) {
+                    0 -> "/" to "\\"
+                    wrapped.lastIndex -> "\\" to "/"
+                    else -> "|" to "|"
+                }
+                "$l ${line.padEnd(width)} $r"
+            }.joinToString("\n")
+        }
+        return "$top\n$body\n$bot\n" +
+            """
                     \   ^__^
                      \  (oo)\_______
                         (__)\       )\/\
                             ||----w |
                             || ||  ||
-        """.trimIndent() + "\n"
+            """.trimIndent() + "\n"
     }
 
     private fun renderPacketTrain(): String {
@@ -1069,30 +1159,77 @@ class ShellEngine(
 
     private fun renderHelp(topic: String?): String {
         if (topic != null) return renderMan(topic)
-        return """
-            IPv5 OS Shell - Command Summary
+        val w = (columns - 2).coerceAtLeast(28)
+        val files = listOf(
+            "ls", "cd", "pwd", "cat", "touch", "mkdir", "rm", "cp", "mv",
+            "chmod", "echo", "head", "tail", "wc", "grep", "find", "tree",
+            "sort", "uniq", "rev", "tr", "nano", "edit", "sh", "clip"
+        )
+        val net = listOf(
+            "dig", "nslookup", "ip", "ifconfig", "ping", "curl",
+            "whois", "traceroute", "ss", "ipv5"
+        )
+        val mumps = listOf("mumps", "miis")
+        val sys = listOf(
+            "uname", "whoami", "uptime", "date", "dmesg", "ps", "top",
+            "free", "df", "neofetch", "systemctl", "apt", "ssh", "crontab",
+            "sudo", "man", "fortune", "cowsay", "sl", "env", "export",
+            "alias", "history", "theme", "fontsize", "clear", "reboot"
+        )
 
-            Files & Text:
-              ls [-la]  cd  pwd  cat  touch  mkdir [-p]  rm [-rf]  cp [-r]  mv
-              chmod  echo  head  tail  wc  grep [-invr]  find  tree  sort  uniq
-              rev  tr  nano / edit  sh <file>  clip
+        fun formatSection(title: String, items: List<String>): String {
+            val sb = StringBuilder()
+            sb.appendLine("$title:")
+            var line = "  "
+            for (item in items) {
+                val next = if (line == "  ") "$line$item" else "$line  $item"
+                if (next.length > w && line != "  ") {
+                    sb.appendLine(line)
+                    line = "  $item"
+                } else {
+                    line = next
+                }
+            }
+            if (line != "  ") sb.appendLine(line)
+            return sb.toString()
+        }
 
-            Networking (real + IPv5):
-              dig <host> [type] [+short] [+quantum]    nslookup <host>
-              ip [a|r|neigh]   ifconfig   ping [-c N] <host>   curl [-I] <url>
-              whois <domain>   traceroute <host>   ss   ipv5 [count]
+        return buildString {
+            appendLine("IPv5 OS Shell (${columns} cols)")
+            appendLine()
+            append(formatSection("Files & Text", files))
+            appendLine()
+            append(formatSection("Networking (real + IPv5)", net))
+            appendLine()
+            append(formatSection("MUMPS / MIIS", mumps))
+            appendLine()
+            append(formatSection("System & Extras", sys))
+            appendLine()
+            wrapParagraph("Supports pipes (|), redirects (> >>), &&, ;, ~/.ipv5rc, and persistent /home + ^GLOBAL trees.", w)
+                .forEach { appendLine(it) }
+            wrapParagraph("Run 'man <cmd>' for usage details, or 'fontsize <10..20>' to adjust width.", w)
+                .forEach { appendLine(it) }
+        }
+    }
 
-            MUMPS / MIIS:
-              mumps '<code|file>'   miis   (no args = interactive REPL)
-
-            System & Extras:
-              uname  whoami  uptime  date  dmesg  ps  top  free  df  neofetch
-              systemctl  apt  ssh  crontab  sudo  man  fortune  cowsay  sl
-              env  export  alias  history  theme  fontsize  clear  reboot
-
-            Pipes (|), redirects (> >>), &&, ;, and ~/.ipv5rc are supported.
-            /home and MUMPS ^GLOBALs persist across restarts.
-        """.trimIndent() + "\n"
+    private fun wrapParagraph(text: String, maxWidth: Int): List<String> {
+        val width = maxWidth.coerceAtLeast(16)
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return listOf("")
+        val lines = mutableListOf<String>()
+        var curr = StringBuilder()
+        for (word in words) {
+            if (curr.isEmpty()) {
+                curr.append(word)
+            } else if (curr.length + 1 + word.length <= width) {
+                curr.append(' ').append(word)
+            } else {
+                lines.add(curr.toString())
+                curr = StringBuilder(word)
+            }
+        }
+        if (curr.isNotEmpty()) lines.add(curr.toString())
+        return lines
     }
 
     fun tabComplete(input: String): String {
