@@ -2,6 +2,7 @@ package net.notipv6.ipv5
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,7 +10,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import net.notipv6.ipv5.os.IPv5OsScreen
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -264,6 +267,11 @@ sealed class Screen {
         override val label = "packet sweeper"
         override val icon: @Composable () -> Unit = { Icon(Icons.Default.Warning, null) }
     }
+    object IPv5Shell : Screen() {
+        override val route = "ipv5shell"
+        override val label = "ipv5 shell"
+        override val icon: @Composable () -> Unit = { Icon(Icons.Default.Build, null) }
+    }
 }
 
 
@@ -398,6 +406,10 @@ fun App() {
         }
     }
 
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val isInShell = currentRoute == Screen.IPv5Shell.route
+
     MaterialTheme(
         colors = MaterialTheme.colors.copy(
             background = bgColor,
@@ -420,17 +432,52 @@ fun App() {
                                 }
                             },
                             actions = {
-                                TextButton(onClick = { 
-                                     val wasAccessible = GlobalAppState.accessibilityMode.value
-                                     GlobalAppState.accessibilityMode.value = !wasAccessible
-                                     GlobalAppState.refreshColors()
-                                     randomizeScreens()
-                                 }) {
-                                     Text(
-                                         if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
-                                         color = navTextColor
-                                     )
-                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isInShell) navTextColor else Color.Transparent,
+                                    border = BorderStroke(1.dp, navTextColor.copy(alpha = 0.85f)),
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .clickable {
+                                            isRightDrawerOpen = false
+                                            selectedFeature = null
+                                            if (isInShell) {
+                                                navController.popBackStack()
+                                            } else {
+                                                navController.navigate(Screen.IPv5Shell.route) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = "ipv5 shell",
+                                        color = if (isInShell) navColor else navTextColor,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                TextButton(
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                    onClick = {
+                                        val wasAccessible = GlobalAppState.accessibilityMode.value
+                                        GlobalAppState.accessibilityMode.value = !wasAccessible
+                                        GlobalAppState.refreshColors()
+                                        randomizeScreens()
+                                    }
+                                ) {
+                                    Text(
+                                        if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
+                                        color = navTextColor,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             },
                             backgroundColor = Color.Transparent,
                             elevation = 0.dp,
@@ -482,48 +529,48 @@ fun App() {
                     }
                 },
                 bottomBar = {
-                    Surface(color = navColor, elevation = BottomNavigationDefaults.Elevation) {
-                        BottomNavigation(
-                            backgroundColor = Color.Transparent,
-                            contentColor = navTextColor,
-                            elevation = 0.dp,
-                            modifier = Modifier.navigationBarsPadding()
-                        ) {
-                            val navBackStackEntry by navController.currentBackStackEntryAsState()
-                            val currentRoute = navBackStackEntry?.destination?.route
-                            val screens = listOf(Screen.Dashboard, Screen.Security, Screen.Predictor, Screen.Ping, Screen.DNS, Screen.IPv7, Screen.More)
-                            
-                            screens.forEach { screen ->
-                                val isSelected = if (screen == Screen.More) isRightDrawerOpen else currentRoute == screen.route
-                                BottomNavigationItem(
-                                    icon = screen.icon,
-                                    label = {
-                                        Text(
-                                            screen.label,
-                                            fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default,
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Clip
-                                        )
-                                    },
-                                    selected = isSelected,
-                                    selectedContentColor = navTextColor,
-                                    unselectedContentColor = navTextColor.copy(alpha = 0.65f),
-                                    onClick = {
-                                        scope.launch {
-                                            if (isIpv7) delay(2000)
-                                            if (screen == Screen.More) {
-                                                isRightDrawerOpen = true
-                                            } else {
-                                                navController.navigate(screen.route) {
-                                                    popUpTo(Screen.Dashboard.route)
-                                                    launchSingleTop = true
+                    if (!isInShell) {
+                        Surface(color = navColor, elevation = BottomNavigationDefaults.Elevation) {
+                            BottomNavigation(
+                                backgroundColor = Color.Transparent,
+                                contentColor = navTextColor,
+                                elevation = 0.dp,
+                                modifier = Modifier.navigationBarsPadding()
+                            ) {
+                                val screens = listOf(Screen.Dashboard, Screen.Security, Screen.Predictor, Screen.Ping, Screen.DNS, Screen.IPv7, Screen.More)
+                                
+                                screens.forEach { screen ->
+                                    val isSelected = if (screen == Screen.More) isRightDrawerOpen else currentRoute == screen.route
+                                    BottomNavigationItem(
+                                        icon = screen.icon,
+                                        label = {
+                                            Text(
+                                                screen.label,
+                                                fontFamily = if (isIpv7) FontFamily.Cursive else FontFamily.Default,
+                                                fontSize = 9.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Clip
+                                            )
+                                        },
+                                        selected = isSelected,
+                                        selectedContentColor = navTextColor,
+                                        unselectedContentColor = navTextColor.copy(alpha = 0.65f),
+                                        onClick = {
+                                            scope.launch {
+                                                if (isIpv7) delay(2000)
+                                                if (screen == Screen.More) {
+                                                    isRightDrawerOpen = true
+                                                } else {
+                                                    navController.navigate(screen.route) {
+                                                        popUpTo(Screen.Dashboard.route)
+                                                        launchSingleTop = true
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                     }
@@ -587,6 +634,7 @@ fun App() {
                         composable(Screen.WordSearch.route) { WordSearchPanel() }
                         composable(Screen.Sudoku.route) { SudokuPanel() }
                         composable(Screen.PacketSweeper.route) { PacketSweeperPanel() }
+                        composable(Screen.IPv5Shell.route) { IPv5OsScreen() }
                     }
                 }
             }

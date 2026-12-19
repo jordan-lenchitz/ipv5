@@ -5,7 +5,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import platform.Foundation.*
 import platform.UIKit.UIDevice
 import platform.UIKit.UIDeviceBatteryState
@@ -66,6 +68,93 @@ actual suspend fun resolveDns(domain: String): String? = withContext(Dispatchers
         } else {
             null
         }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual suspend fun httpRequest(
+    url: String,
+    method: String,
+    headers: Map<String, String>,
+    timeoutMs: Int,
+    maxBytes: Int
+): HttpResult = suspendCancellableCoroutine { cont ->
+    val nsUrl = NSURL.URLWithString(url)
+    if (nsUrl == null) {
+        cont.resume(HttpResult(0, "", emptyMap(), "", error = "invalid url"))
+        return@suspendCancellableCoroutine
+    }
+    val req = NSMutableURLRequest(uRL = nsUrl).apply {
+        setHTTPMethod(method)
+        setTimeoutInterval(timeoutMs.toDouble() / 1000.0)
+        setValue("ipv5-os/5.0", forHTTPHeaderField = "User-Agent")
+        headers.forEach { (k, v) -> setValue(v, forHTTPHeaderField = k) }
+    }
+    val task = NSURLSession.sharedSession.dataTaskWithRequest(req) { data, response, error ->
+        if (!cont.isActive) return@dataTaskWithRequest
+        if (error != null) {
+            cont.resume(HttpResult(0, "", emptyMap(), "", error = error.localizedDescription))
+            return@dataTaskWithRequest
+        }
+        val httpResp = response as? NSHTTPURLResponse
+        val code = httpResp?.statusCode?.toInt() ?: 0
+        val respHeaders = linkedMapOf<String, String>()
+        httpResp?.allHeaderFields?.forEach { (k, v) ->
+            if (k != null && v != null) respHeaders[k.toString()] = v.toString()
+        }
+        val bodyStr = if (data != null && !method.equals("HEAD", ignoreCase = true)) {
+            val truncated = if (data.length.toInt() > maxBytes) {
+                data.subdataWithRange(NSMakeRange(0u, maxBytes.toULong()))
+            } else {
+                data
+            }
+            (NSString.create(data = truncated, encoding = NSUTF8StringEncoding) as? String) ?: ""
+        } else {
+            ""
+        }
+        cont.resume(HttpResult(code, "", respHeaders, bodyStr))
+    }
+    cont.invokeOnCancellation { task.cancel() }
+    task.resume()
+}
+
+actual fun getLocalNetworkInterfaces(): List<LocalNetInterface> {
+    return listOf(
+        LocalNetInterface(
+            name = "lo0",
+            isUp = true,
+            isLoopback = true,
+            mtu = 16384,
+            ipv4Addresses = listOf("127.0.0.1/8"),
+            ipv6Addresses = listOf("::1/128")
+        )
+    )
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+private fun iosStoragePath(key: String): String? {
+    val dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
+    val base = dirs.firstOrNull() as? String ?: return null
+    val safe = key.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    return "$base/ipv5os_$safe.dat"
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun loadOsStorage(key: String): String? {
+    val path = iosStoragePath(key) ?: return null
+    return try {
+        NSString.stringWithContentsOfFile(path, encoding = NSUTF8StringEncoding, error = null)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+actual fun saveOsStorage(key: String, value: String) {
+    val path = iosStoragePath(key) ?: return
+    try {
+        NSString.create(string = value).writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+    } catch (_: Exception) {
     }
 }
 

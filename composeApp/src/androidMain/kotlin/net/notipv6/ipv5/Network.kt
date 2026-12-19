@@ -19,10 +19,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URL
 import kotlin.math.sqrt
 
@@ -87,6 +93,157 @@ actual suspend fun resolveDns(domain: String): String? = withContext(Dispatchers
         InetAddress.getByName(sanitized).hostAddress
     } catch (e: Exception) {
         null
+    }
+}
+
+actual suspend fun httpRequest(
+    url: String,
+    method: String,
+    headers: Map<String, String>,
+    timeoutMs: Int,
+    maxBytes: Int
+): HttpResult = withContext(Dispatchers.IO) {
+    var connection: HttpURLConnection? = null
+    try {
+        val parsed = URL(url)
+        connection = (parsed.openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            requestMethod = method
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ipv5-os/5.0")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        val code = connection.responseCode
+        val msg = connection.responseMessage ?: ""
+        val respHeaders = linkedMapOf<String, String>()
+        connection.headerFields.forEach { (k, v) ->
+            if (k != null && v != null) {
+                respHeaders[k] = v.joinToString(", ")
+            }
+        }
+        val bodyText = if (method.equals("HEAD", ignoreCase = true)) {
+            ""
+        } else {
+            val stream = try {
+                if (code in 200..399) connection.inputStream else connection.errorStream
+            } catch (_: Exception) {
+                connection.errorStream
+            }
+            if (stream != null) {
+                stream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(4096)
+                    var total = 0
+                    while (total < maxBytes) {
+                        val toRead = minOf(buf.size, maxBytes - total)
+                        val n = input.read(buf, 0, toRead)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    out.toString("UTF-8")
+                }
+            } else {
+                ""
+            }
+        }
+        HttpResult(
+            statusCode = code,
+            statusMessage = msg,
+            headers = respHeaders,
+            body = bodyText
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        HttpResult(
+            statusCode = 0,
+            statusMessage = "",
+            headers = emptyMap(),
+            body = "",
+            error = e.message ?: e::class.simpleName ?: "network error"
+        )
+    } finally {
+        connection?.disconnect()
+    }
+}
+
+actual fun getLocalNetworkInterfaces(): List<LocalNetInterface> {
+    val results = mutableListOf<LocalNetInterface>()
+    try {
+        val ifaces = NetworkInterface.getNetworkInterfaces() ?: return results
+        while (ifaces.hasMoreElements()) {
+            val nif = ifaces.nextElement()
+            val v4 = mutableListOf<String>()
+            val v6 = mutableListOf<String>()
+            try {
+                for (ia in nif.interfaceAddresses) {
+                    val addr = ia.address ?: continue
+                    val host = addr.hostAddress ?: continue
+                    val clean = host.substringBefore('%')
+                    val prefix = ia.networkPrefixLength.toInt()
+                    when (addr) {
+                        is Inet4Address -> v4.add(if (prefix in 0..32) "$clean/$prefix" else clean)
+                        is Inet6Address -> v6.add(if (prefix in 0..128) "$clean/$prefix" else clean)
+                    }
+                }
+            } catch (_: Exception) {
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    val clean = (addr.hostAddress ?: continue).substringBefore('%')
+                    when (addr) {
+                        is Inet4Address -> v4.add(clean)
+                        is Inet6Address -> v6.add(clean)
+                    }
+                }
+            }
+            if (v4.isEmpty() && v6.isEmpty()) continue
+            val mtuVal = try { nif.mtu.takeIf { it > 0 } ?: 1500 } catch (_: Exception) { 1500 }
+            val up = try { nif.isUp } catch (_: Exception) { true }
+            val loop = try { nif.isLoopback } catch (_: Exception) { false }
+            results.add(
+                LocalNetInterface(
+                    name = nif.name ?: "eth0",
+                    isUp = up,
+                    isLoopback = loop,
+                    mtu = mtuVal,
+                    ipv4Addresses = v4,
+                    ipv6Addresses = v6
+                )
+            )
+        }
+    } catch (_: Exception) {
+    }
+    return results
+}
+
+private fun osStorageFile(key: String): File? {
+    val ctx = androidAppContext ?: return null
+    val safe = key.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    return File(ctx.filesDir, "ipv5os_$safe.dat")
+}
+
+actual fun loadOsStorage(key: String): String? {
+    return try {
+        val f = osStorageFile(key) ?: return null
+        if (f.exists()) f.readText(Charsets.UTF_8) else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+actual fun saveOsStorage(key: String, value: String) {
+    try {
+        val f = osStorageFile(key) ?: return
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(value, Charsets.UTF_8)
+        if (!tmp.renameTo(f)) {
+            f.writeText(value, Charsets.UTF_8)
+            tmp.delete()
+        }
+    } catch (_: Exception) {
     }
 }
 

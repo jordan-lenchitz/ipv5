@@ -26,9 +26,36 @@ data class LiveSensorReadings(
     val accelMagnitude: Float? = null
 )
 
+data class HttpResult(
+    val statusCode: Int,
+    val statusMessage: String,
+    val headers: Map<String, String>,
+    val body: String,
+    val error: String? = null
+)
+
+data class LocalNetInterface(
+    val name: String,
+    val isUp: Boolean,
+    val isLoopback: Boolean,
+    val mtu: Int,
+    val ipv4Addresses: List<String>,
+    val ipv6Addresses: List<String>
+)
+
 expect suspend fun fetchIp(v6: Boolean): String
 expect suspend fun pingHost(host: String): Long?
 expect suspend fun resolveDns(domain: String): String?
+expect suspend fun httpRequest(
+    url: String,
+    method: String = "GET",
+    headers: Map<String, String> = emptyMap(),
+    timeoutMs: Int = 4500,
+    maxBytes: Int = 65536
+): HttpResult
+expect fun getLocalNetworkInterfaces(): List<LocalNetInterface>
+expect fun loadOsStorage(key: String): String?
+expect fun saveOsStorage(key: String, value: String)
 expect fun currentTimeMillis(): Long
 expect fun exitApp()
 expect fun getBatteryLevel(): Int?
