@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -14,15 +15,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -182,6 +185,8 @@ fun IPv5OsScreen() {
     val fontSize = IPv5OsHolder.fontSizeSp.sp
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
@@ -190,6 +195,7 @@ fun IPv5OsScreen() {
     var isBooting by remember { mutableStateOf(!IPv5OsHolder.booted) }
     var skipBoot by remember { mutableStateOf(false) }
     var promptText by remember { mutableStateOf(IPv5OsHolder.engine.prompt()) }
+    var cursorVisible by remember { mutableStateOf(true) }
 
     // Inline nano/edit modal state
     var editorPath by remember { mutableStateOf<String?>(null) }
@@ -199,31 +205,52 @@ fun IPv5OsScreen() {
         editorPath = null
     }
 
+    // Blinking cursor for the live inline prompt
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(550)
+            cursorVisible = !cursorVisible
+        }
+    }
+
+    fun focusInputAndShowKeyboard() {
+        try {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        } catch (_: Exception) {
+        }
+    }
+
     suspend fun runBootSequence() {
         isBooting = true
         skipBoot = false
         IPv5OsHolder.lines.clear()
-        val bootLines = listOf(
-            "PDP-11/70 MIIS-BIOS v0.5  [POST OK]",
-            "REG 077400: BIT 3 SMOKE DETECTED (FEATURE)",
-            "NET: eth5 QUANTUM 5-OCTET LINK UP (MTU 5555)",
-            "MUMPS: ^GLOBAL SPARSE TREE MOUNTED RW (${IPv5OsHolder.vfs.mumpsGlobals.size} keys)",
-            "VFS: /home PERSISTENT STORE READY (${(IPv5OsHolder.vfs.homeUsedBytes() + 1023) / 1024}KB used)",
-            "",
-            "IPv5 OS 5.0.0-miis tty0 - type 'help' or 'dig example.com'"
-        )
-        for (bl in bootLines) {
-            IPv5OsHolder.lines.add(TerminalLine(bl, LineKind.BOOT))
-            if (!skipBoot) delay(120)
+        try {
+            val bootLines = listOf(
+                "PDP-11/70 MIIS-BIOS v0.5  [POST OK]",
+                "REG 077400: BIT 3 SMOKE DETECTED (FEATURE)",
+                "NET: eth5 QUANTUM 5-OCTET LINK UP (MTU 5555)",
+                "MUMPS: ^GLOBAL SPARSE TREE MOUNTED RW (${IPv5OsHolder.vfs.mumpsGlobals.size} keys)",
+                "VFS: /home PERSISTENT STORE READY (${(IPv5OsHolder.vfs.homeUsedBytes() + 1023) / 1024}KB used)",
+                "",
+                "IPv5 OS 5.0.0-miis tty0 - type 'help' or 'dig example.com'"
+            )
+            for (bl in bootLines) {
+                IPv5OsHolder.lines.add(TerminalLine(bl, LineKind.BOOT))
+                if (!skipBoot) delay(100)
+            }
+            val rcOut = IPv5OsHolder.engine.loadRcFile()
+            if (rcOut.isNotBlank()) {
+                IPv5OsHolder.appendBlock(rcOut, LineKind.SYSTEM)
+            }
+        } catch (e: Exception) {
+            IPv5OsHolder.lines.add(TerminalLine("boot warning: ${e.message}", LineKind.ERROR))
+        } finally {
+            IPv5OsHolder.refreshMetadataFromVfs()
+            promptText = IPv5OsHolder.engine.prompt()
+            IPv5OsHolder.booted = true
+            isBooting = false
         }
-        val rcOut = IPv5OsHolder.engine.loadRcFile()
-        if (rcOut.isNotBlank()) {
-            IPv5OsHolder.appendBlock(rcOut, LineKind.SYSTEM)
-        }
-        IPv5OsHolder.refreshMetadataFromVfs()
-        promptText = IPv5OsHolder.engine.prompt()
-        IPv5OsHolder.booted = true
-        isBooting = false
     }
 
     LaunchedEffect(Unit) {
@@ -232,11 +259,14 @@ fun IPv5OsScreen() {
         } else {
             promptText = IPv5OsHolder.engine.prompt()
         }
+        delay(80)
+        focusInputAndShowKeyboard()
     }
 
-    LaunchedEffect(IPv5OsHolder.lines.size) {
-        if (IPv5OsHolder.lines.isNotEmpty()) {
-            listState.scrollToItem(IPv5OsHolder.lines.lastIndex)
+    LaunchedEffect(IPv5OsHolder.lines.size, isBooting, runningJob != null) {
+        val totalItems = IPv5OsHolder.lines.size + 1
+        if (totalItems > 0) {
+            listState.scrollToItem((totalItems - 1).coerceAtLeast(0))
         }
     }
 
@@ -292,54 +322,73 @@ fun IPv5OsScreen() {
         val next = t.substring(0, start) + snippet + t.substring(end)
         val cursor = start + snippet.length
         input = TextFieldValue(next, TextRange(cursor))
+        focusInputAndShowKeyboard()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bg)
-            .navigationBarsPadding()
-            .imePadding()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Terminal output scrollback
-            SelectionContainer(
+            // Terminal output scrollback (tap anywhere to skip boot or focus keyboard)
+            LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clickable(enabled = isBooting) { skipBoot = true }
-            ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    itemsIndexed(IPv5OsHolder.lines) { _, item ->
-                        val color = when (item.kind) {
-                            LineKind.BOOT -> palette.dim
-                            LineKind.COMMAND -> palette.prompt
-                            LineKind.ERROR -> palette.error
-                            LineKind.SYSTEM -> palette.dim
-                            LineKind.OUTPUT -> palette.fg
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (isBooting) {
+                            skipBoot = true
+                        } else {
+                            focusInputAndShowKeyboard()
                         }
-                        Text(
-                            text = item.text,
-                            color = color,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = fontSize,
-                            lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp,
-                            fontWeight = if (item.kind == LineKind.COMMAND) FontWeight.Bold else FontWeight.Normal
-                        )
                     }
-                    if (runningJob != null) {
-                        item {
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                itemsIndexed(IPv5OsHolder.lines) { _, item ->
+                    val color = when (item.kind) {
+                        LineKind.BOOT -> palette.dim
+                        LineKind.COMMAND -> palette.prompt
+                        LineKind.ERROR -> palette.error
+                        LineKind.SYSTEM -> palette.dim
+                        LineKind.OUTPUT -> palette.fg
+                    }
+                    Text(
+                        text = item.text,
+                        color = color,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = fontSize,
+                        lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp,
+                        fontWeight = if (item.kind == LineKind.COMMAND) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+
+                // Inline live prompt right underneath the last output line
+                if (!isBooting) {
+                    item {
+                        if (runningJob != null) {
                             Text(
                                 text = "... running (tap Ctrl+C to cancel)",
                                 color = palette.dim,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = fontSize
+                            )
+                        } else {
+                            val block = if (cursorVisible) "█" else " "
+                            Text(
+                                text = "$promptText${input.text}$block",
+                                color = palette.prompt,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = fontSize,
+                                lineHeight = (IPv5OsHolder.fontSizeSp + 4).sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
@@ -360,6 +409,7 @@ fun IPv5OsScreen() {
                 QuickKeyChip("Tab", palette) {
                     val completed = IPv5OsHolder.engine.tabComplete(input.text)
                     input = TextFieldValue(completed, TextRange(completed.length))
+                    focusInputAndShowKeyboard()
                 }
                 QuickKeyChip("↑", palette) {
                     val hist = IPv5OsHolder.engine.history
@@ -368,6 +418,7 @@ fun IPv5OsScreen() {
                         historyCursor = nextIdx
                         val h = hist[nextIdx]
                         input = TextFieldValue(h, TextRange(h.length))
+                        focusInputAndShowKeyboard()
                     }
                 }
                 QuickKeyChip("↓", palette) {
@@ -381,6 +432,7 @@ fun IPv5OsScreen() {
                             val h = hist[historyCursor]
                             input = TextFieldValue(h, TextRange(h.length))
                         }
+                        focusInputAndShowKeyboard()
                     }
                 }
                 QuickKeyChip("|", palette) { insertAtCursor(" | ") }
@@ -404,12 +456,13 @@ fun IPv5OsScreen() {
                 }
             }
 
-            // Active prompt + input line
+            // Active prompt + input bar (always visibly bordered & tappable)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.bg)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .background(palette.chipBg)
+                    .clickable { focusInputAndShowKeyboard() }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -419,25 +472,42 @@ fun IPv5OsScreen() {
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold
                 )
-                BasicTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = palette.fg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = fontSize
-                    ),
-                    cursorBrush = SolidColor(palette.fg),
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = ImeAction.Send,
-                        autoCorrectEnabled = false
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onSend = { submitCommand(input.text) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (input.text.isEmpty()) {
+                        Text(
+                            text = "type command...",
+                            color = palette.dim.copy(alpha = 0.7f),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize
+                        )
+                    }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = palette.fg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = fontSize
+                        ),
+                        cursorBrush = SolidColor(palette.fg),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Send,
+                            autoCorrectEnabled = false
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSend = { submitCommand(input.text) }
+                        )
                     )
-                )
+                }
                 Spacer(Modifier.width(6.dp))
                 QuickKeyChip("↵", palette, highlight = true) {
                     submitCommand(input.text)

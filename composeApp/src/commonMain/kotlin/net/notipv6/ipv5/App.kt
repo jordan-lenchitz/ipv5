@@ -424,31 +424,44 @@ fun App() {
                 scaffoldState = scaffoldState,
                 topBar = {
                     Surface(color = navColor, elevation = AppBarDefaults.TopAppBarElevation) {
-                        TopAppBar(
-                            title = { Text(if (isIpv7) "ipv5 chaos" else "ipv5", color = navTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            navigationIcon = {
-                                IconButton(onClick = { scope.launch { scaffoldState.drawerState.open() } }) {
-                                    Icon(Icons.Default.Menu, contentDescription = "menu", tint = navTextColor)
-                                }
-                            },
-                            actions = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .height(56.dp)
+                                .padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { scope.launch { scaffoldState.drawerState.open() } }) {
+                                Icon(Icons.Default.Menu, contentDescription = "menu", tint = navTextColor)
+                            }
+                            Text(
+                                text = if (isIpv7) "ipv5 chaos" else "ipv5",
+                                color = navTextColor,
+                                style = MaterialTheme.typography.h6,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = if (isInShell) navTextColor else Color.Transparent,
                                     border = BorderStroke(1.dp, navTextColor.copy(alpha = 0.85f)),
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .clickable {
-                                            isRightDrawerOpen = false
-                                            selectedFeature = null
-                                            if (isInShell) {
-                                                navController.popBackStack()
-                                            } else {
-                                                navController.navigate(Screen.IPv5Shell.route) {
-                                                    launchSingleTop = true
-                                                }
+                                    modifier = Modifier.clickable {
+                                        isRightDrawerOpen = false
+                                        selectedFeature = null
+                                        if (isInShell) {
+                                            navController.popBackStack()
+                                        } else {
+                                            navController.navigate(Screen.IPv5Shell.route) {
+                                                launchSingleTop = true
                                             }
                                         }
+                                    }
                                 ) {
                                     Text(
                                         text = "ipv5 shell",
@@ -461,28 +474,25 @@ fun App() {
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
                                 }
-                                TextButton(
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                    onClick = {
-                                        val wasAccessible = GlobalAppState.accessibilityMode.value
-                                        GlobalAppState.accessibilityMode.value = !wasAccessible
-                                        GlobalAppState.refreshColors()
-                                        randomizeScreens()
-                                    }
-                                ) {
-                                    Text(
-                                        if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
-                                        color = navTextColor,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            }
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = {
+                                    val wasAccessible = GlobalAppState.accessibilityMode.value
+                                    GlobalAppState.accessibilityMode.value = !wasAccessible
+                                    GlobalAppState.refreshColors()
+                                    randomizeScreens()
                                 }
-                            },
-                            backgroundColor = Color.Transparent,
-                            elevation = 0.dp,
-                            modifier = Modifier.statusBarsPadding()
-                        )
+                            ) {
+                                Text(
+                                    if (GlobalAppState.accessibilityMode.value) "accessibility mode on" else "accessibility mode off",
+                                    color = navTextColor,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 },
                 drawerContent = {
